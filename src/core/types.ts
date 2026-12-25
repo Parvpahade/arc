@@ -47,7 +47,7 @@ export interface NoSpendDay { id: Day; updatedAt: number; deleted?: boolean }
 export interface Settings {
   name: string; currency: string; onboarded: boolean; reminderTime: string; autoAdd: boolean; streakOn: boolean; hideAmounts: boolean;
   pin?: { salt: string; hash: string };
-  sheetUrl?: string; sheetKey?: string; sheetEmail?: boolean; cursor?: number; inboxCursor?: number; lastSync?: number; lastSyncTry?: number; syncError?: string;
+  sheetUrl?: string; sheetKey?: string; sheetEmail?: boolean; sheetV?: number; smsLast?: number; cursor?: number; inboxCursor?: number; lastSync?: number; lastSyncTry?: number; syncError?: string;
   aiKey?: string; aiModel?: string; lastBackup?: number; installDismissed?: boolean;
 }
 export interface Candidate {
@@ -61,6 +61,10 @@ export interface Candidate {
   pairWith?: string;
   /** For refunds and reversals: the purchase it belongs to. */
   original?: string;
+  /** Everything is certain except the category. */
+  certain?: boolean;
+  /** Saved by itself with a guessed category, so it is marked to check. */
+  guessed?: boolean;
   /** Things the user has already said no to. */
   ignore?: ('dup' | 'pair')[];
   sure: boolean; why?: string; createdAt: number; updatedAt: number; deleted?: boolean;

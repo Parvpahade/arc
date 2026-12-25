@@ -21,7 +21,7 @@ export function syncNow(over?: { url: string; key: string }): Promise<SyncResult
   if (!busy) { const p: Promise<SyncResult> = go(over).finally(() => { if (busy === p) busy = null; }); busy = p; } return busy;
 }
 /** Stops the link to the Sheet. What is in the Sheet and on this phone stays as it is. */
-export const disconnect = () => saveSettings({ sheetUrl: undefined, cursor: undefined, inboxCursor: undefined, lastSync: undefined, lastSyncTry: undefined, syncError: undefined });
+export const disconnect = () => saveSettings({ sheetUrl: undefined, cursor: undefined, inboxCursor: undefined, lastSync: undefined, lastSyncTry: undefined, syncError: undefined, sheetV: undefined, smsLast: undefined });
 /** One Sheet cell holds at most 50,000 characters. Only a very long list of old changes can get near that, so the oldest are left out of the copy. */
 const slim = (v: any) => (JSON.stringify(v).length < 45000 || !v.history ? v : { ...v, history: v.history.slice(-100) });
 async function go(over?: { url: string; key: string }): Promise<SyncResult> {
@@ -40,7 +40,7 @@ async function go(over?: { url: string; key: string }): Promise<SyncResult> {
       const byTable = new Map<Synced, any[]>(); for (const r of j.records as { id: string; at: number; v: any }[]) { const t = String(r.id).slice(0, String(r.id).indexOf('|')) as Synced; const v = SYNCED.includes(t) ? cleanRow(t, r.v) : null; if (!v) continue; const cur = (get()[t] as any[]).find((x) => x.id === v.id); if (!cur || cur.updatedAt < r.at) byTable.set(t, [...(byTable.get(t) ?? []), v]); }
       got += [...byTable.values()].reduce((n, l) => n + l.length, 0); since = Number(j.rev) || since; const here = new Set((byTable.get('txns') ?? []).map((t) => t.id));
       // Entries come first, so that messages another device has already dealt with are recognised.
-      const link2 = over ? url : link; await commit([...[...byTable].map(([table, put]) => ({ table, put })), { table: 'queue', del: get().queue.filter((q) => here.has(q.id)).map((q) => q.id) }], { fromSync: true, still, settings: { cursor: since, ...(over ? { sheetUrl: url, sheetKey: key } : {}) } }); link = link2;
+      const link2 = over ? url : link; await commit([...[...byTable].map(([table, put]) => ({ table, put })), { table: 'queue', del: get().queue.filter((q) => here.has(q.id)).map((q) => q.id) }], { fromSync: true, still, settings: { cursor: since, sheetV: Number(j.v) || 1, ...(over ? { sheetUrl: url, sheetKey: key } : {}) } }); link = link2;
       inbox = Math.max(inbox, ...j.inbox.map((x: any) => Number(x.no) || 0)); const d = await collect(j.inbox, inbox, still); found += d.found; skipped += d.skipped;
       await markSent(part);
     }
@@ -50,16 +50,18 @@ async function go(over?: { url: string; key: string }): Promise<SyncResult> {
   } catch (e) { await save({ syncError: (e as Error).message }).catch(() => {}); throw e; }
 }
 /** Messages that arrived in the Sheet go through the same reader as Paste Alert. */
+/** Safe to save without asking: the account, amount, date and name are certain. If only the category is a guess, the balance is still right, so it is saved as Other and marked to check. A text must also name a bank or account, because anybody can send a text. */
+const clear = (c: Candidate) => c.dup === 'none' && !c.pairWith && (c.source !== 'sms' || !!(c.bank || c.last4)) && (c.sure || !!c.certain);
 async function collect(items: { when: string; from: string; text: string; no: number }[], inboxCursor: number, still: () => boolean) {
-  const cs: Candidate[] = []; let bad = 0;
-  for (const m of items) { const d = new Date(m.when); const r = fromAlert(String(m.text), m.from === 'sms' ? 'sms' : 'email', ctx(), isNaN(+d) ? undefined : d); if (r.ok) cs.push({ ...r.c, id: `in-${m.no}-${m.when}`, ...(r.c.why?.startsWith('No date') && !isNaN(+d) ? { why: undefined, sure: false } : {}) }); else bad++; }
+  const cs: Candidate[] = []; let bad = 0, smsLast = get().settings.smsLast ?? 0;
+  for (const m of items) { const d = new Date(m.when); if (m.from === 'sms') { smsLast = Math.max(smsLast, +d || 0); if (/^\s*arc test\b/i.test(String(m.text))) continue; } const r = fromAlert(String(m.text), m.from === 'sms' ? 'sms' : 'email', ctx(), isNaN(+d) ? undefined : d); if (r.ok) cs.push({ ...r.c, id: `in-${m.no}-${m.when}`, ...(r.c.why?.startsWith('No date') && !isNaN(+d) ? { why: undefined, sure: false } : {}) }); else bad++; }
   const known = new Set([...get().txns.map((t) => t.id), ...get().queue.map((q) => q.id)]); let list = settleCandidates(cs.filter((c) => !known.has(c.id)), ctx()); const dups = list.filter((c) => c.dup === 'exact').length; list = list.filter((c) => c.dup !== 'exact');
-  await commit([{ table: 'queue', put: list }], { still, settings: { inboxCursor } });
-  if (list.length && get().settings.autoAdd && still()) await accept(list.filter((c) => c.sure && c.dup === 'none' && !c.pairWith)); return { found: list.length, skipped: bad + dups };
+  await commit([{ table: 'queue', put: list }], { still, settings: { inboxCursor, ...(smsLast ? { smsLast } : {}) } });
+  if (list.length && get().settings.autoAdd && still()) await accept(list.filter(clear).map((c) => (c.sure ? c : { ...c, guessed: true }))); return { found: list.length, skipped: bad + dups };
 }
 let timer: ReturnType<typeof setTimeout> | undefined;
 export function startAutoSync() {
   const later = (ms: number) => { if (!get().settings.sheetUrl) return; clearTimeout(timer); timer = setTimeout(() => { if (navigator.onLine) void (busy ?? Promise.resolve()).catch(() => {}).then(() => syncNow()).catch(() => {}); }, ms); };
-  whenChanged(() => later(4000)); const wake = () => { if (document.visibilityState === 'visible' && Date.now() - (get().settings.lastSyncTry ?? 0) > 5 * 60000) later(800); };
+  whenChanged(() => later(4000)); const wake = () => { if (document.visibilityState === 'visible' && Date.now() - (get().settings.lastSyncTry ?? 0) > (get().settings.smsLast ? 20000 : 5 * 60000)) later(800); };
   document.addEventListener('visibilitychange', wake); window.addEventListener('online', () => later(1000)); wake();
 }

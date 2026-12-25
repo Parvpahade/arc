@@ -15,7 +15,7 @@ function offline(): Plugin {
     closeBundle() {
       copyFileSync('THIRD-PARTY.md', join(out, 'licenses.txt'));
       const walk = (d: string): string[] => readdirSync(d).flatMap((f) => { const p = join(d, f); return statSync(p).isDirectory() ? walk(p) : [p]; });
-      const files = walk(out).map((f) => relative(out, f).replace(/\\/g, '/')).filter((f) => !/^(reminders|splash)\/|^sw\.js$|\.map$|^\.nojekyll$/.test(f)).sort();
+      const files = walk(out).map((f) => relative(out, f).replace(/\\/g, '/')).filter((f) => !/^(reminders|splash|ios2[67])\/|^sw\.js$|\.map$|^\.nojekyll$/.test(f)).sort();
       const h = createHash('sha256'); for (const f of files) h.update(f).update(readFileSync(join(out, f)));
       const sw = readFileSync('src/sw.js', 'utf8').replace('__ID__', h.digest('hex').slice(0, 12)).replace('__BUILD__', BUILD).replace("'__FILES__'", JSON.stringify(files.filter((f) => f !== 'index.html')));
       writeFileSync(join(out, 'sw.js'), sw); writeFileSync(join(out, '.nojekyll'), '');

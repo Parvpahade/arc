@@ -17,7 +17,9 @@ export class Google {
       GmailApp: { search: () => { if (this.mailDenied) throw new Error('No permission'); return this.mails.map((m) => ({ getMessages: () => [{ getId: () => m.id, getDate: () => m.date, getSubject: () => m.subject, getPlainBody: () => m.body }] })); } }, ScriptApp: {} };
     vm.createContext(ctx); vm.runInContext(script, ctx); this.api = ctx;
   }
-  post(body: string) { const b = JSON.parse(body); this.calls.push(b); return this.api.doPost({ postData: { contents: body } }).text; }
+  post(body: string) { const b = JSON.parse(body); this.calls.push(b); return this.api.doPost({ parameter: {}, postData: { contents: body } }).text; }
+  /** What an iPhone Shortcut does. */
+  sms(body: string, k: string) { return this.api.doPost({ parameter: { k }, postData: { contents: body } }).text; }
   get() { return this.api.doGet().text; }
   hourly() { this.api.hourly!(); }
   rows(n: string) { const s = this.sheets.get(n); return s ? s.cells.slice(1, s.getLastRow()) : []; }

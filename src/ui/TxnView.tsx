@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { type Txn } from '../core/types';
 import { fmt } from '../core/money'; import { niceDay, niceTime } from '../core/dates'; import { kindLabel, live } from '../core/ledger';
 import { patchTxn, useArc } from '../data/store'; import { Money, Sheet, TxnIcon, TxnRow, useUi } from './kit'; import { TxnForm } from './TxnForm';
-const SRC = { manual: 'By hand', ask: 'Ask Arc', paste: 'Paste Alert', statement: 'Bank statement', email: 'Bank email', sms: 'Shared message' };
+const SRC = { manual: 'By hand', ask: 'Ask Arc', paste: 'Paste Alert', statement: 'Bank statement', email: 'Bank email', sms: 'Bank SMS' };
 export function TxnView({ id }: { id: string }) {
   const s = useArc(), ui = useUi(); const t = s.txns.find((x) => x.id === id); const [hist, setHist] = useState(false); if (!t) return null; const acc = (i?: string | null) => s.accounts.find((a) => a.id === i); const linked = s.txns.filter((x) => !x.deleted && (x.refundOf === t.id || x.id === t.refundOf)); const open = (x: Txn) => ui.sheet(<TxnView id={x.id} />);
   const rows: [string, string | undefined][] = [['Type', kindLabel(t, acc)], ['Category', t.type === 'expense' || t.type === 'income' || t.type === 'refund' ? t.category : undefined], ['Account', acc(t.accountId)?.name], ['To', acc(t.toAccountId)?.name], ['When', [niceDay(t.date), niceTime(t.time)].filter(Boolean).join(', ')], ['Paid by', t.method === 'Other' ? undefined : t.method], ['Reference', t.ref], ['Your share', t.split ? fmt(t.split.mine) : undefined], ['Friends', t.split?.others.map((o) => `${o.name} ${fmt(o.share)}`).join(', ')], ['Note', t.note], ['Added from', SRC[t.source]]];

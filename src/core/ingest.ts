@@ -113,10 +113,10 @@ export function fromAlert(text: string, source: Source, ctx: Ctx, received?: Dat
     id: uid(), source, raw: text.slice(0, 1500), kind: a.kind === 'atm' ? (cash.length ? 'transfer' : 'expense') : a.kind === 'repayment' ? 'transfer' : a.kind, amount: a.amount, date: a.date, time: a.time ?? (received ? `${String(received.getHours()).padStart(2, '0')}:${String(received.getMinutes()).padStart(2, '0')}` : undefined),
     desc: a.merchant || (into ? 'Money received' : 'Payment'), category: a.kind === 'atm' ? 'Cash Withdrawal' : g.category, method: a.method, ref: a.ref, bank: a.bank, last4: a.last4, balance: a.balance,
     accountId: a.kind === 'repayment' ? null : acc.id, toAccountId: a.kind === 'atm' && cash.length === 1 ? cash[0].id : a.kind === 'repayment' ? acc.id ?? undefined : undefined,
-    dup: 'none', sure: a.clear && acc.sure && a.dateFound && g.known && (a.kind !== 'atm' || cash.length === 1), createdAt: now, updatedAt: now,
+    dup: 'none', certain: acc.sure && a.dateFound && (a.kind === 'expense' || a.kind === 'income') && ((a.clear && !/^(?:Payment|Money received)$/.test(a.merchant)) || (!!a.last4 && (!!a.ref || a.balance != null))), sure: a.clear && acc.sure && a.dateFound && g.known && (a.kind !== 'atm' || cash.length === 1), createdAt: now, updatedAt: now,
   };
   // Your own cash put into the bank is not new income.
-  if (a.kind === 'income' && cash.length === 1 && acc.id && /\bcash dep(?:osit(?:ed)?)?\b|\bdeposited in cash\b/i.test(text)) { c.kind = 'transfer'; c.accountId = cash[0].id; c.toAccountId = acc.id; c.category = 'Transfer'; c.method = 'Cash'; c.sure = false; }
+  if (a.kind === 'income' && cash.length === 1 && acc.id && /\bcash dep(?:osit(?:ed)?)?\b|\bdeposited in cash\b/i.test(text)) { c.kind = 'transfer'; c.accountId = cash[0].id; c.toAccountId = acc.id; c.category = 'Transfer'; c.method = 'Cash'; c.sure = false; c.certain = false; }
   if (!acc.id) c.why = 'Pick the account this belongs to.'; else if (!a.dateFound) c.why = 'No date in the message, so today is used.'; else if (a.kind === 'repayment') c.why = 'Pick the bank account that paid the card.';
   return { ok: true, c };
 }
@@ -144,7 +144,7 @@ export function rowName(d: string): string {
 export function acceptCandidate(c: Candidate, ctx: Ctx): Txn[] {
   const now = Date.now(); const find = (id?: string) => ctx.txns.find((t) => t.id === id && !t.deleted);
   const hist = (t: Txn, what: string): Txn => ({ ...t, updatedAt: now, history: [...(t.history ?? []), { at: now, what }] });
-  const base = { status: 'ok' as const, amount: c.amount, date: c.date, time: c.time, desc: c.desc.trim() || 'Payment', category: c.category, method: c.method, ref: c.ref, source: c.source, reviewed: true, createdAt: now, updatedAt: now };
+  const base = { status: 'ok' as const, amount: c.amount, date: c.date, time: c.time, desc: c.desc.trim() || 'Payment', category: c.category, method: c.method, ref: c.ref, source: c.source, reviewed: !c.guessed, createdAt: now, updatedAt: now };
   if (c.kind === 'reversal' || c.kind === 'failed') {
     const o = find(c.original);
     if (o && !live(o)) throw new Error('That payment is already marked as failed or reversed.');

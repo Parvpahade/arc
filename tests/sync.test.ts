@@ -4,7 +4,7 @@ import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Txn } from '../src/core/types';
 import { position } from '../src/core/ledger';
-import { makeKey, sheetScript } from '../src/data/script';
+import { makeKey, SCRIPT_VERSION, sheetScript, smsCode, smsLink } from '../src/data/script';
 import { Google } from './fakeSheet';
 const URL1 = 'https://script.google.com/macros/s/AAA/exec', URL2 = 'https://script.google.com/macros/s/BBB/exec', KEY = 'k'.repeat(48);
 type Phone = { S: typeof import('../src/data/store'); Y: typeof import('../src/data/sync'); db: IDBFactory };
@@ -56,6 +56,42 @@ describe('bank emails', () => {
   it('Gmail refused: the backup still works and says so', async () => { const a = await phone(); await bank(a); g.mailDenied = true; const r = await connect(a); expect(r.mailError).toMatch(/permission/); expect(a.S.get().settings.syncError).toMatch(/Backup worked/); expect(g.rows('Arc Data')).toHaveLength(1); });
   it('mail reading off in the script or on the phone reads none', async () => { const a = await phone(); await bank(a); mail('m1', paid(1)); await a.S.saveSettings({ sheetEmail: false }); expect((await connect(a)).found).toBe(0); expect(sheetScript(KEY, false)).not.toMatch(/GmailApp/); g.deploy(sheetScript(KEY, false)); await a.S.saveSettings({ sheetEmail: true }); expect((await a.Y.syncNow()).found).toBe(0); });
   it('the hourly run and the phone do not double a mail', async () => { const a = await phone(); await bank(a); mail('m1', paid(1)); g.hourly(); g.hourly(); await connect(a); expect(a.S.get().queue).toHaveLength(1); });
+});
+describe('bank SMS from the iPhone Shortcut', () => {
+  const K = 'a1'.repeat(14) + 'b2'.repeat(10); const D = () => { const d = new Date(); return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getFullYear()).slice(2)}`; };
+  const send = (text: string, k = smsCode(K)) => JSON.parse(g.sms(JSON.stringify({ text }), k)); const ready = async () => { g.deploy(sheetScript(K, true)); const p = await phone(); await bank(p); await connect(p, URL1, K); return p; };
+  const swiggy = (amt = '249.00', ref = '600100200301') => `Sent Rs.${amt}\nFrom HDFC Bank A/C *1234\nTo SWIGGY\nOn ${D()}\nRef ${ref}\nNot You? Call 18000000000/SMS BLOCK UPI to 7000000000`;
+  it('the code for the Shortcut can add but not read, and does not give the key away', async () => {
+    const p = await ready(); expect(smsLink(URL1, K)).toBe(`${URL1}?k=${smsCode(K)}`); expect(smsCode(makeKey())).toHaveLength(20); expect(K.startsWith(smsCode(K))).toBe(false); expect(K.length - smsCode(K).length).toBe(28);
+    expect(send(swiggy(), 'wrong')).toEqual({ ok: false, error: 'wrong code' }); expect(send(swiggy(), K).ok).toBe(false); expect(g.post(JSON.stringify({ key: smsCode(K), action: 'sync', since: 0, records: [] }))).toContain('wrong key'); expect(g.sms(JSON.stringify({ key: K, action: 'sync', since: 0, records: [] }), smsCode(K))).toBe('{"ok":true,"saved":false}'); expect(g.rows('Arc Inbox')).toHaveLength(0); expect(p.S.get().settings.sheetV).toBe(SCRIPT_VERSION);
+  });
+  it('with saving by itself on, an SMS changes the balance with no tap at all', async () => { const p = await ready(); await p.S.saveSettings({ autoAdd: true }); expect(send(swiggy())).toEqual({ ok: true, saved: true }); const r = await p.Y.syncNow(); expect(r.found).toBe(1); expect(bal(p)).toBe(500000 - 24900); expect(rows(p)[0]).toMatchObject({ source: 'sms', category: 'Food', reviewed: true, accountId: 'H', ref: '600100200301' }); expect(p.S.get().queue).toHaveLength(0); expect(p.S.get().settings.smsLast).toBeGreaterThan(Date.now() - 60000); });
+  it('with it off, the SMS waits and the balance stays', async () => { const p = await ready(); send(swiggy()); expect((await p.Y.syncNow()).found).toBe(1); expect(bal(p)).toBe(500000); expect(p.S.get().queue).toHaveLength(1); });
+  it('an unknown person: the balance is right, the category is Other and marked to check', async () => { const p = await ready(); await p.S.saveSettings({ autoAdd: true }); send(swiggy('75.00').replace('SWIGGY', 'RAVI KUMAR')); await p.Y.syncNow(); expect(bal(p)).toBe(500000 - 7500); expect(rows(p)[0]).toMatchObject({ category: 'Other', reviewed: false }); expect(p.S.get().rules).toHaveLength(0); });
+  it('an unknown account waits', async () => { const p = await ready(); await p.S.saveSettings({ autoAdd: true }); send(swiggy().replace('HDFC Bank A/C *1234', 'ICICI Bank A/C *9999')); await p.Y.syncNow(); expect(bal(p)).toBe(500000); expect(p.S.get().queue).toHaveLength(1); });
+  it('a text that names no bank or account is never saved by itself', async () => { const p = await ready(); await p.S.saveSettings({ autoAdd: true }); send(`I paid Rs 500 to Swiggy by UPI on ${D()}`); await p.Y.syncNow(); expect(bal(p)).toBe(500000); expect(rows(p)).toHaveLength(0); });
+  it('OTPs, chats, offers and reminders change nothing, and OTPs and chats are not even kept', async () => {
+    const p = await ready(); await p.S.saveSettings({ autoAdd: true });
+    for (const t of ['123456 is your OTP for a payment of Rs 500 from card 1234', 'Your OTP is 123456 for Rs.500 debited from a/c 1234', 'Are you coming for lunch at 2?', 'hey, sent you the photos, 12 of them', '']) expect(send(t), t).toEqual({ ok: true, saved: false }); expect(g.rows('Arc Inbox')).toHaveLength(0);
+    for (const t of ['Get a pre-approved loan of Rs 5,00,000 credited to your bank account today. Apply now', `Your HDFC Bank Credit Card 1234 bill of Rs 5000 is due on ${D()}. Ignore if paid`, `Rs 499 will be debited from HDFC Bank A/c 1234 on ${D()} for NETFLIX`]) send(t); await p.Y.syncNow(); expect(bal(p)).toBe(500000); expect(rows(p)).toHaveLength(0);
+  });
+  it('the same SMS twice, then the email for it, count once', async () => { const p = await ready(); await p.S.saveSettings({ autoAdd: true }); send(swiggy()); send(swiggy()); expect(g.rows('Arc Inbox')).toHaveLength(1); await p.Y.syncNow(); mail('m1', `Dear Customer, Rs.249.00 has been debited from account 1234 to VPA swiggy@ybl SWIGGY on ${D()}. Your UPI transaction reference number is 600100200301. HDFC Bank`, 1); await p.Y.syncNow(); expect(rows(p)).toHaveLength(1); expect(bal(p)).toBe(500000 - 24900); });
+  it('two payments of the same amount are both counted', async () => { const p = await ready(); await p.S.saveSettings({ autoAdd: true }); send(swiggy('20.00', '600100200301')); send(swiggy('20.00', '600100200302')); await p.Y.syncNow(); const n = rows(p).length + p.S.get().queue.length; expect(n).toBe(2); });
+  it('reads the usual Indian formats from the phone to the ledger', async () => {
+    const p = await ready(); await p.S.saveSettings({ autoAdd: true }); const L: [string, number][] = [
+      [`Dear UPI user A/C X1234 debited by 50.0 on date ${D()} trf to ZOMATO Refno 600100200401. If not u? call 1800000000. -HDFC Bank`, -5000],
+      [`HDFC Bank: Rs. 1,000.00 credited to a/c XX1234 on ${D()} by a/c linked to VPA friend@okaxis (UPI Ref No 600100200402).`, 100000],
+      [`Rs.120 spent on your HDFC Bank Debit Card ending 1234 at UBER on ${D()}. Avl bal Rs 5,000`, -12000]];
+    for (const [t] of L) expect(send(t).saved, t).toBe(true); await p.Y.syncNow(); expect(p.S.get().queue.map((q) => q.desc)).toEqual([]); expect(bal(p)).toBe(500000 + L.reduce((a, [, v]) => a + v, 0));
+  });
+  it('no name in the SMS, but the account and a reference are there: the balance is right and it is marked to check', async () => {
+    const p = await ready(); await p.S.saveSettings({ autoAdd: true }); send(`HDFC Bank: Rs 800.00 credited to A/c XX1234 on ${D()}. UPI Ref 600100200501`); send(`HDFC Bank: Rs 60.00 debited from A/c XX1234 on ${D()}. UPI Ref 600100200502`); await p.Y.syncNow();
+    expect(bal(p)).toBe(500000 + 80000 - 6000); expect(rows(p).every((t) => t.reviewed === false)).toBe(true); expect(rows(p)).toHaveLength(2);
+    send(`HDFC Bank: Rs 70.00 debited from your account on ${D()}`); await p.Y.syncNow(); expect(bal(p)).toBe(574000); expect(p.S.get().queue).toHaveLength(1);
+  });
+  it('the test message shows it works and adds nothing', async () => { const p = await ready(); expect(send('Arc test 1').saved).toBe(true); const r = await p.Y.syncNow(); expect(r).toMatchObject({ found: 0, skipped: 0 }); expect(p.S.get().settings.smsLast).toBeTruthy(); expect(p.S.get().queue).toHaveLength(0); });
+  it('plain text works too, and very long or odd bodies do no harm', async () => { await ready(); expect(g.sms(swiggy(), smsCode(K))).toContain('"saved":true'); for (const b of ['', '{', '[]', 'null', '123', '{"text":{"a":1}}', 'x'.repeat(60000)]) expect(JSON.parse(g.sms(b, smsCode(K))).ok, b.slice(0, 9)).toBe(true); g.lockBusy = true; expect(send(swiggy('9.00', '600100200309'))).toEqual({ ok: false, error: 'busy' }); g.lockBusy = false; expect(g.rows('Arc Inbox')).toHaveLength(1); });
+  it('an older script is noticed, and disconnecting forgets the SMS state', async () => { const p = await phone(); await bank(p); g.deploy(sheetScript(K, true).replace(`v: ${SCRIPT_VERSION}, `, '')); await connect(p, URL1, K); expect(p.S.get().settings.sheetV).toBe(1); g.deploy(sheetScript(K, true)); await p.Y.syncNow(); expect(p.S.get().settings.sheetV).toBe(SCRIPT_VERSION); await p.Y.disconnect(); expect(p.S.get().settings).toMatchObject({ sheetV: undefined, smsLast: undefined }); });
 });
 describe('script and link', () => {
   it('keys are long and random, links are checked', async () => { expect(makeKey()).toMatch(/^[0-9a-f]{48}$/); expect(makeKey()).not.toBe(makeKey()); const { goodUrl } = await import('../src/data/sync'); expect(goodUrl(' ' + URL1 + ' ')).toBe(true); for (const u of ['http://script.google.com/macros/s/A/exec', URL1 + '?x=1', 'https://evil.example/macros/s/A/exec', URL1.replace('exec', 'dev')]) expect(goodUrl(u), u).toBe(false); });

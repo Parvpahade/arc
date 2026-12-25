@@ -1,5 +1,11 @@
+import { OTP_PATTERNS } from '../core/omoi-parser';
 /** The small program the user pastes into their OWN Google Sheet. It is the only "server" Arc ever talks to. */
 export const makeKey = () => Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, '0')).join('');
+/** A second, weaker code for the iPhone Shortcut. It can only drop a bank message in, never read anything, and the main key cannot be worked out from it. */
+export const smsCode = (key: string) => key.slice(28);
+export const smsLink = (url: string, key: string) => `${url.trim()}?k=${smsCode(key)}`;
+/** Raised when the script changes in a way the app needs. */
+export const SCRIPT_VERSION = 2;
 export function sheetScript(key: string, email: boolean): string {
   return `// Arc backup for your own Google Sheet. Paste all of this, then Deploy > New deployment > Web app.
 var KEY = '${key}';
@@ -15,13 +21,32 @@ function inbox_() { return sheet_('Arc Inbox', ['no', 'when', 'from', 'text', 'm
 function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 function doGet() { return out_({ ok: true, app: 'arc-finance' }); }
 function doPost(e) {
+  if (e.parameter && e.parameter.k) return sms_(String(e.parameter.k), String((e.postData && e.postData.contents) || ''));
   var b; try { b = JSON.parse(e.postData.contents); } catch (x) { return out_({ ok: false, error: 'bad request' }); }
   if (!b || b.key !== KEY) return out_({ ok: false, error: 'wrong key' });
   var lock = LockService.getScriptLock(); try { lock.waitLock(25000); } catch (x) { return out_({ ok: false, error: 'busy, try again in a minute' }); }
   try {
-    if (b.action === 'sms') { addInbox_('sms', String(b.text || '').slice(0, 2000), new Date(), ''); return out_({ ok: true }); }
     if (b.action === 'sync') return out_(sync_(b));
     return out_({ ok: false, error: 'unknown action' });
+  } catch (x) { return out_({ ok: false, error: String(x) }); } finally { lock.releaseLock(); }
+}
+// The iPhone Shortcut sends messages here. Its code can only add a bank message. It cannot read anything.
+var OTP = [${OTP_PATTERNS.map(String).join(', ')}];
+function isBank_(t) {
+  if (/^\\s*arc test\\b/i.test(t)) return true;
+  if (!/\\d/.test(t) || OTP.some(function (r) { return r.test(t); })) return false;
+  return /\\b(debit(ed)?|credit(ed)?|spent|withdrawn|withdrawal|purchase|paid|sent|deducted|charged|used for|received|deposited|refund(ed)?|added to|declined|failed|unsuccessful|revers(ed|al))\\b/i.test(t) && /\\b(a\\/?c|ac|acct?|account|card|upi|vpa|imps|neft|rtgs|atm|bank|wallet)\\b/i.test(t);
+}
+function sms_(k, raw) {
+  if (k !== KEY.slice(28)) return out_({ ok: false, error: 'wrong code' });
+  var t = raw, j; try { j = JSON.parse(raw); if (j && typeof j === 'object') t = String(j.text || ''); else if (typeof j === 'string') t = j; } catch (x) {}
+  t = t.trim().slice(0, 2000); if (!isBank_(t)) return out_({ ok: true, saved: false });
+  var lock = LockService.getScriptLock(); try { lock.waitLock(25000); } catch (x) { return out_({ ok: false, error: 'busy' }); }
+  try {
+    // An iPhone sometimes runs an automation twice for one message.
+    var s = inbox_(), last = s.getLastRow(), n = Math.min(last - 1, 10), old = n > 0 ? s.getRange(last - n + 1, 1, n, 4).getValues() : [];
+    if (old.some(function (r) { return r[2] === 'sms' && r[3] === t && Date.now() - new Date(r[1]).getTime() < 180000; })) return out_({ ok: true, saved: true });
+    addInbox_('sms', t, new Date(), ''); return out_({ ok: true, saved: true });
   } catch (x) { return out_({ ok: false, error: String(x) }); } finally { lock.releaseLock(); }
 }
 function sync_(b) {
@@ -42,7 +67,7 @@ function sync_(b) {
 ${email ? '  if (b.mail) try { readMail(); } catch (x) { var mailError = String(x); }\n' : ''}  var ib = inbox_(), il = ib.getLastRow(), items = il > 1 ? ib.getRange(2, 1, il - 1, 4).getValues() : [], news = [];
   for (i = 0; i < items.length; i++) if (Number(items[i][0]) > Number(b.inbox || 0)) news.push({ no: Number(items[i][0]), when: String(items[i][1]), from: items[i][2], text: items[i][3] });
   if (b.table) table_(b.table);
-  return { ok: true, rev: top, records: back, inbox: news${email ? ', mailError: mailError' : ''} };
+  return { ok: true, v: ${SCRIPT_VERSION}, rev: top, records: back, inbox: news${email ? ', mailError: mailError' : ''} };
 }
 function addInbox_(from, text, when, mail) {
   var s = inbox_(), last = s.getLastRow(), no = last > 1 ? Number(s.getRange(last, 1).getValue()) + 1 : 1;

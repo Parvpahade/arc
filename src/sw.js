@@ -12,7 +12,7 @@ self.addEventListener('activate', (e) => e.waitUntil((async () => { for (const k
 self.addEventListener('message', (e) => { if (e.data === 'update') self.skipWaiting(); });
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url); const home = new URL('./', self.location.href);
-  if (e.request.method !== 'GET' || u.origin !== home.origin || !u.pathname.startsWith(home.pathname) || /\.ics$/.test(u.pathname)) return;
+  if (e.request.method !== 'GET' || u.origin !== home.origin || !u.pathname.startsWith(home.pathname) || /\.(?:ics|shortcut)$/.test(u.pathname)) return;
   const isPage = e.request.mode === 'navigate' && (u.pathname === home.pathname || u.pathname === home.pathname + 'index.html');
   e.respondWith((async () => { const c = await caches.open(CACHE); return (await c.match(isPage ? './' : e.request, { ignoreSearch: isPage, ignoreVary: true })) ?? fetch(e.request); })());
 });

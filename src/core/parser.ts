@@ -59,7 +59,7 @@ const OUT_NAMES = [
 ];
 const IN_NAMES = [
   PACKED,
-  /\b(?:from|by)\s+(?:VPA\s+)?([A-Za-z0-9][\w.-]*@[A-Za-z][\w.]*)(?:\s*\(([^)]+)\))?/i,
+  /\b(?:from|by)\s+(?:(?:a\/?c|account)\s+linked\s+to\s+)?(?:VPA\s+)?([A-Za-z0-9][\w.-]*@[A-Za-z][\w.]*)(?:\s*\(([^)]+)\))?/i,
   /\bInfo\b\s*[:\-]\s*([^.;\n]+)/i,
   new RegExp(String.raw`\b(?:from|by|for)\s+(?!(?:your|a\/?c|acct?|account|ac|card|rs|inr|the|upi|neft|imps|rtgs|vpa|transfer|cash|mobile)\b)([A-Za-z][A-Za-z0-9 .&'*/_-]{1,44}?)${STOP}`, 'i'),
   /\b(?:NEFT|IMPS|RTGS)\b[^A-Za-z\n]{0,4}(?:Cr[-\s]*)?(?:[A-Z]{4}\w{7}[-\s]+)?([A-Za-z][A-Za-z .&]{2,40})/,
@@ -68,7 +68,7 @@ function nameFrom(list: RegExp[], text: string) {
   for (const re of list) {
     const m = re.exec(text);
     if (m) {
-      let n = m[2] && !/^\s*(upi|ref)?\W*\d+\s*$/i.test(m[2]) ? m[2] : m[1];
+      let n = m[2] && !/^\s*(?:(?:upi|ref(?:no)?|no|txn|id)\b\W*)*\d*\s*$/i.test(m[2]) ? m[2] : m[1];
       if (/^(?:IMPS|NEFT)-/i.test(n)) n = n.replace(/-/g, '/'); if (/^UPI[/-]/i.test(n) || (n.match(/\//g)?.length ?? 0) > 1) n = n.split('/').filter((p) => /[A-Za-z]{3}/.test(p) && !/^(upi|p2m|p2a|imps|neft|dr|cr|payment|x+|[A-Z]{4})$/.test(p.trim()) && !/^(upi|p2m|p2a|imps|neft|dr|cr|payment|x+)$/i.test(p.trim())).sort((a, b) => b.length - a.length)[0] ?? n;
       const x = tidyName(n); if (x.length > 1 && !/^\d+$/.test(x) && !/^(?:(?:upi|imps|neft)\s*)?(?:ref|refno|utr|txn|transaction)\b/i.test(x)) return x;
     }
