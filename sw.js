@@ -1,5 +1,5 @@
 // Arc's offline worker. The build fills in the file list. A new version waits until the person taps Update.
-const ID = 'c8c4e609b6b3', BUILD = '2026-12-25 12:04', FILES = ["assets/excel-CeL9Dv7O.js","assets/excel.worker-BxLSBTbw.js","assets/gemini-CWlJKcv_.js","assets/index-BIvYOBj7.js","assets/index-DjceIDWK.css","assets/pdf-Dtn7RWci.js","assets/pdf.worker.min-B5Yc7dP4.mjs","assets/pdf.worker.min-KjUCs6t_.js","icons/icon-180.png","icons/icon-192.png","icons/icon-48.png","icons/icon-512.png","icons/maskable-512.png","licenses.txt","manifest.webmanifest"];
+const ID = 'f5ac714e25a8', BUILD = '2026-12-25 12:45', FILES = ["assets/excel-CeL9Dv7O.js","assets/excel.worker-BxLSBTbw.js","assets/gemini-DxrvQwtl.js","assets/index-BOD5z8WA.js","assets/index-DjceIDWK.css","assets/pdf-Dtn7RWci.js","assets/pdf.worker.min-B5Yc7dP4.mjs","assets/pdf.worker.min-KjUCs6t_.js","icons/icon-180.png","icons/icon-192.png","icons/icon-48.png","icons/icon-512.png","icons/maskable-512.png","licenses.txt","manifest.webmanifest"];
 const CACHE = 'arc-' + ID;
 self.addEventListener('install', (e) => e.waitUntil((async () => {
   const c = await caches.open(CACHE); const fresh = (u) => new Request(u, { cache: 'reload' });
@@ -12,7 +12,7 @@ self.addEventListener('activate', (e) => e.waitUntil((async () => { for (const k
 self.addEventListener('message', (e) => { if (e.data === 'update') self.skipWaiting(); });
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url); const home = new URL('./', self.location.href);
-  if (e.request.method !== 'GET' || u.origin !== home.origin || !u.pathname.startsWith(home.pathname) || /\.ics$/.test(u.pathname)) return;
+  if (e.request.method !== 'GET' || u.origin !== home.origin || !u.pathname.startsWith(home.pathname) || /\.(?:ics|shortcut)$/.test(u.pathname)) return;
   const isPage = e.request.mode === 'navigate' && (u.pathname === home.pathname || u.pathname === home.pathname + 'index.html');
   e.respondWith((async () => { const c = await caches.open(CACHE); return (await c.match(isPage ? './' : e.request, { ignoreSearch: isPage, ignoreVary: true })) ?? fetch(e.request); })());
 });
