@@ -1,5 +1,6 @@
 /** One pipeline for every automatic source: pasted alerts, statements, bank emails, shared messages. */
-import type { Account, Candidate, Rule, Source, Txn } from './types';
+import type { Account, Candidate, Person, Rule, Source, Txn } from './types';
+import { billsFor, keyOf, people as booksOf, refundSplit, type PersonBook } from './split';
 import { findBank, parseAlert, sameBank } from './parser';
 import { guessCategory } from './categories';
 import { daysBetween, type Day } from './dates';
@@ -8,7 +9,7 @@ import type { Paise } from './money';
 import { uid } from './id';
 
 export interface StatementRow { date: Day; desc: string; amount: Paise; dir: 'in' | 'out'; balance?: Paise; ref?: string }
-export interface Ctx { accounts: Account[]; txns: Txn[]; rules: Rule[] }
+export interface Ctx { accounts: Account[]; txns: Txn[]; rules: Rule[]; people?: Person[] }
 const words = (s: string) => new Set(s.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(' ').filter((w) => w.length > 2 && !/^(upi|the|and|bank|payment|ltd|pvt)$/.test(w)));
 export const alike = (a: string, b: string) => { const x = words(a), y = words(b); if (!x.size || !y.size) return false; for (const w of x) for (const v of y) if (w === v || (w.length > 4 && v.length > 4 && (w.startsWith(v) || v.startsWith(w)))) return true; return false; };
 
@@ -36,6 +37,19 @@ const joinRefs = (a?: string, b?: string) => [...new Set([...(a ?? '').split(' '
 const clearlyDifferent = (a?: string, b?: string) => { const x = normRef(a), y = normRef(b); return /^\d{9,}$/.test(x) && /^\d{9,}$/.test(y) && x.length === y.length && x !== y; };
 const inflow = (t: Txn) => t.type === 'income' || t.type === 'refund' || ((t.type === 'settle' || t.type === 'adjust') && t.dir === 'in');
 
+const plainWords = (s: string) => s.toLowerCase().replace(/[^a-z0-9\u0900-\u097f]+/g, ' ').trim().split(' ').filter((w) => w.length > 1);
+/** The friend who is settling up with this payment, if the user said so or if everything fits. */
+export const payer = (c: Candidate): string | undefined => (c.kind !== 'income' && c.kind !== 'expense' ? undefined : c.person === undefined ? (c.friend?.sure ? c.friend.name : undefined) : c.person ?? undefined);
+/** Looks for a friend with an open bill in this direction whose name or phone number is in the bank message. */
+function friendFor(c: Candidate, books: PersonBook[], people: Person[]): Candidate['friend'] {
+  const way = c.kind === 'income' ? 1 : -1; const cw = plainWords(c.desc), run = cw.join(''); const digits = (c.raw ?? '').replace(/[^\d]+/g, ' ');
+  const hits = books.filter((b) => b.net * way > 0 || b.lines.some((l) => l.open * way > 0)).map((b) => {
+    const fw = plainWords(b.name), phone = people.find((p) => p.id === b.key && !p.deleted)?.phone; const has = (a: string[], z: string[]) => a.length > 0 && a.every((w) => z.includes(w));
+    return { b, rank: (phone && digits.includes(phone.slice(-10))) || has(fw, cw) || has(cw, fw) ? 2 : fw[0]?.length >= 4 && run.startsWith(fw[0]) ? 1 : 0 };
+  }).filter((x) => x.rank).sort((a, z) => z.rank - a.rank); if (!hits.length) return undefined;
+  const top = hits.filter((x) => x.rank === hits[0].rank); const v = c.amount * way; const fits = (b: PersonBook) => b.net === v || b.lines.some((l) => l.open === v); const best = top.find((x) => fits(x.b)) ?? top[0];
+  return { name: best.b.name, sure: best.rank === 2 && top.length === 1 && fits(best.b) };
+}
 /** Marks repeats, finds the other half of transfers, and links refunds and reversals. */
 export function settleCandidates(list: Candidate[], ctx: Ctx): Candidate[] {
   const usedDup = new Set<string>(), usedPair = new Set<string>(), usedOrig = new Set(list.filter((c) => c.kind !== 'refund').map((c) => c.original).filter(Boolean)); const txns = ctx.txns.filter((t) => !t.deleted);
@@ -46,7 +60,7 @@ export function settleCandidates(list: Candidate[], ctx: Ctx): Candidate[] {
   // A reversed payment explains two statement rows: the money going out and the same money coming back.
   const slot = (c: Candidate, t: Txn) => (c.kind === 'reversal' && t.status === 'reversed' ? 'back:' : '') + t.id;
   const rows = list.map((c0) => {
-    const c: Candidate = { ...c0, dup: 'none', dupOf: undefined, pairWith: undefined };
+    const c: Candidate = { ...c0, dup: 'none', dupOf: undefined, pairWith: undefined, friend: undefined };
     const into = c.kind === 'income' || c.kind === 'refund' || c.kind === 'reversal' || (c.kind === 'transfer' && c.toAccountId != null && c.accountId == null);
     const mine = c.kind === 'transfer' && c.accountId == null ? c.toAccountId ?? null : c.accountId;
     const touches = (t: Txn) => {
@@ -101,6 +115,9 @@ export function settleCandidates(list: Candidate[], ctx: Ctx): Candidate[] {
       c.sure = false;
     }
   }
+  // 5. A friend with an open bill who pays, or is paid, is settling up. That is not income and not spending.
+  const open = rows.filter(({ c }) => c.dup === 'none' && !c.pairWith && (c.kind === 'income' || c.kind === 'expense'));
+  if (open.length && txns.some((t) => t.split)) { const books = booksOf(txns), used = new Set<string>(); for (const { c } of open) { const f = friendFor(c, books, ctx.people ?? []); if (!f) continue; const k = keyOf(f.name) + c.amount; c.friend = f.sure && used.has(k) ? { ...f, sure: false } : f; if (f.sure) used.add(k); } }
   return rows.map((r) => r.c);
 }
 export function fromAlert(text: string, source: Source, ctx: Ctx, received?: Date): { ok: true; c: Candidate } | { ok: false; why: string } {
@@ -167,5 +184,6 @@ export function acceptCandidate(c: Candidate, ctx: Ctx): Txn[] {
     return [{ id: c.id, type: 'transfer', ...base, category: 'Transfer', accountId: c.accountId, toAccountId: c.toAccountId }];
   }
   if (!c.accountId) throw new Error('Pick the account first.');
-  return [{ id: c.id, type: c.kind, ...base, accountId: c.accountId, ...(c.kind === 'refund' && c.original ? { refundOf: c.original } : {}) }];
+  const who = payer(c); if (who) { const into = c.kind === 'income'; const b = booksOf(ctx.txns).find((x) => x.key === keyOf(who)); return [{ id: c.id, type: 'settle', ...base, desc: into ? `${who} paid me back` : `Paid back ${who}`, category: 'Settlement', note: keyOf(base.desc) === keyOf(who) ? undefined : `Name in the bank message: ${base.desc}`, dir: into ? 'in' : 'out', person: who, accountId: c.accountId, forBills: billsFor(b, into ? c.amount : -c.amount) }]; }
+  const bill = c.kind === 'refund' ? find(c.original) : undefined; return [{ id: c.id, type: c.kind, ...base, accountId: c.accountId, ...(bill ? { refundOf: bill.id, split: live(bill) ? refundSplit(bill, c.amount) : undefined } : {}) }];
 }

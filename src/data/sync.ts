@@ -51,7 +51,7 @@ async function go(over?: { url: string; key: string }): Promise<SyncResult> {
 }
 /** Messages that arrived in the Sheet go through the same reader as Paste Alert. */
 /** Safe to save without asking: the account, amount, date and name are certain. If only the category is a guess, the balance is still right, so it is saved as Other and marked to check. A text must also name a bank or account, because anybody can send a text. */
-const clear = (c: Candidate) => c.dup === 'none' && !c.pairWith && (c.source !== 'sms' || !!(c.bank || c.last4)) && (c.sure || !!c.certain);
+const clear = (c: Candidate) => c.dup === 'none' && !c.pairWith && !(c.friend && !c.friend.sure && c.person === undefined) && (c.source !== 'sms' || !!(c.bank || c.last4)) && (c.sure || !!c.certain);
 async function collect(items: { when: string; from: string; text: string; no: number }[], inboxCursor: number, still: () => boolean) {
   const cs: Candidate[] = []; let bad = 0, smsLast = get().settings.smsLast ?? 0;
   for (const m of items) { const d = new Date(m.when); if (m.from === 'sms') { smsLast = Math.max(smsLast, +d || 0); if (/^\s*arc test\b/i.test(String(m.text))) continue; } const r = fromAlert(String(m.text), m.from === 'sms' ? 'sms' : 'email', ctx(), isNaN(+d) ? undefined : d); if (r.ok) cs.push({ ...r.c, id: `in-${m.no}-${m.when}`, ...(r.c.why?.startsWith('No date') && !isNaN(+d) ? { why: undefined, sure: false } : {}) }); else bad++; }

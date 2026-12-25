@@ -1,10 +1,11 @@
 /** Ask Arc: answers from the real ledger, on the phone. Every figure is added up here, never guessed. */
-import type { Account, Category, Method, Rule, Txn, TxnType } from './types';
+import type { Account, Budget, Category, Method, Rule, Txn, TxnType } from './types';
+import { gauge } from './budget';
 import { addDays, addMonths, fromDay, inRange, monthOf, monthRange, niceDay, parseDate, presetRange, previousRange, shortDay, today, type Day, type Range } from './dates';
 import { byCategory, cardDues, friends, incomeOf, isCard, live, owedOn, position, spendOf, totals } from './ledger';
 import { fmt, parseAmount, type Paise } from './money';
 import { guessCategory } from './categories';
-export interface Book { accounts: Account[]; txns: Txn[]; categories: Category[]; rules: Rule[]; now?: Day }
+export interface Book { accounts: Account[]; txns: Txn[]; categories: Category[]; rules: Rule[]; budget?: Budget; now?: Day }
 export interface Draft { type: TxnType; amount: Paise; accountId: string | null; toAccountId?: string; desc: string; category: string; method: Method; date: Day }
 export interface Answer { text: string; txns?: string[]; draft?: Draft; understood: boolean }
 const say = (text: string, txns?: Txn[]): Answer => ({ text, txns: txns?.slice(0, 8).map((t) => t.id), understood: true });
@@ -109,6 +110,11 @@ export function ask(raw: string, b: Book): Answer {
   if (/^(hi|hello|hey|namaste|hii+|yo|thanks?|thank you|ok|okay)\b[\s!.]*$/.test(q)) return say(/^th/.test(q) ? 'Any time.' : 'Hi. Ask me about your balance or spending, or tell me what you spent, like "250 on lunch from cash".');
   const entry = readEntry(raw, b); if (entry) return entry;
   const pos = position(accounts, b.txns); const accs = findAccounts(q, accounts); const range = findRange(q, now); const dues = cardDues(accounts, b.txns, now);
+  // The spending limit
+  if (/\b(budget|spending limit|how much (?:more )?can i (?:still )?spend|left to spend)\b/.test(q)) {
+    if (!b.budget) return say('You have not set a spending limit yet. Set it on Home and I will keep count.'); const g = gauge(b.budget, b.txns, now);
+    return say(`You have spent ${fmt(g.spent)} of your ${fmt(g.limit)} limit ${/^\d/.test(g.range.label) ? 'for ' + g.range.label : g.range.label.toLowerCase()} (${g.percent}%). ${g.over ? `That is ${fmt(g.over)} over.` : g.left ? `${fmt(g.left)} left${g.daysLeft > 1 ? ` for ${g.daysLeft} days, about ${fmt(Math.floor(g.left / g.daysLeft / 100) * 100)} a day` : ' for today'}.` : 'Nothing is left.'}`);
+  }
   // Can I afford it?
   if (/\b(afford|can i (?:buy|spend|get)|le sakta|le sakti|kharid sak)/.test(q)) {
     const a = amounts(q, accounts)[0]; if (!a) return say('How much does it cost? For example: "Can I afford 3,000?"');

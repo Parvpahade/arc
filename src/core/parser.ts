@@ -91,6 +91,8 @@ function methodOf(t: string, isCard: boolean, kind: string): Method {
   if (isCard) return 'Credit card';
   if (/\bupi\b|vpa|@\w+/i.test(t)) return 'UPI';
   if (/\b(neft|imps|rtgs|net ?banking|transfer)\b/i.test(t)) return 'Bank transfer';
+  // HDFC's UPI message never says UPI: "Sent Rs.120.00 From HDFC Bank A/C x1234 To Zomato On 20/12/26 Ref 6354..."
+  if (/^sent\s+rs/i.test(t.trim()) && /\bref(?:no)?\b\W*\d{12}\b/i.test(t)) return 'UPI';
   if (/\b(autopay|auto[- ]?debit|e-?mandate|nach|ach|standing instruction|si)\b/i.test(t)) return 'Auto debit';
   if (/\bdebit card\b|\bcard\b/i.test(t)) return 'Debit card';
   return 'Other';

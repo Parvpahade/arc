@@ -22,7 +22,7 @@ export function AskArc() {
   const send = async (text: string) => {
     const t = text.trim(); if (!t || lock.current) return; lock.current = true; setQ(''); const st = get(); const before = st.chat.slice(-6).map((m) => ({ who: m.who, text: m.text }));
     try {
-      await put([msg('me', t)]); let a = ask(t, { accounts: st.accounts, txns: st.txns, categories: st.categories, rules: st.rules });
+      await put([msg('me', t)]); let a = ask(t, { accounts: st.accounts, txns: st.txns, categories: st.categories, rules: st.rules, budget: st.settings.budget });
       if (!a.understood && st.settings.aiKey && st.settings.aiModel) { setWait(true); try { const { askGemini } = await import('../data/gemini'); a = await askGemini(t, before, st); } catch (e) { a = { text: (e as Error).message, understood: true }; } }
       await put([msg('arc', a.text, { draft: a.draft as ChatMsg['draft'], txns: a.txns })]);
     } catch { ui.toast('That could not be saved on this phone. Try again.'); } finally { setWait(false); lock.current = false; }

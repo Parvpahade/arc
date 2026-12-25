@@ -5,7 +5,7 @@ import { fmt, type Paise } from '../core/money';
 import { incomeOf, isCard, kindLabel, live } from '../core/ledger';
 import { niceDay, niceTime } from '../core/dates';
 import { useArc } from '../data/store';
-export type Tab = 'home' | 'activity' | 'accounts' | 'insights' | 'ask' | 'settings';
+export type Tab = 'home' | 'activity' | 'split' | 'accounts' | 'insights' | 'ask' | 'settings';
 export interface Ui { tab: Tab; go(t: Tab, arg?: unknown): void; arg: unknown; sheet(n: ReactNode): void; close(): void; toast(text: string, undo?: () => void): void }
 export const UiCtx = createContext<Ui>(null as unknown as Ui); export const useUi = () => useContext(UiCtx);
 
@@ -32,6 +32,6 @@ export function txnSign(t: Txn, view?: string): number { if (t.type === 'transfe
 export function TxnRow({ t, open, view, day = true }: { t: Txn; open: (t: Txn) => void; view?: string; day?: boolean }) {
   const s = useArc(); const acc = (id?: string | null) => s.accounts.find((a) => a.id === id); const sg = txnSign(t, view); const dead = !live(t); const a = acc(t.accountId), b = acc(t.toAccountId);
   const sub = [day ? niceDay(t.date) : '', niceTime(t.time), t.type === 'transfer' ? `${a?.name ?? '?'} to ${b?.name ?? '?'}` : a?.name ?? (t.split?.paidBy ? 'Paid by ' + t.split.paidBy : ''), t.type === 'expense' || t.type === 'income' ? t.category : kindLabel(t, acc)].filter(Boolean).join(' · ');
-  return <button className={'row' + (dead ? ' dead' : '')} onClick={() => open(t)}><TxnIcon t={t} /><span className="grow"><b>{t.desc}</b><small>{sub}</small></span><span className="right"><Money v={sg * t.amount || t.amount} sign={sg > 0} className={dead ? '' : incomeOf(t) || sg > 0 ? 'pos' : t.type === 'transfer' ? 'mov' : ''} />{dead ? <small>{t.status}</small> : t.flagged ? <small className="gold">Flagged</small> : t.split ? <small>your share {s.settings.hideAmounts ? '••' : fmt(t.split.mine)}</small> : !t.reviewed ? <small className="gold">Check</small> : null}</span></button>;
+  return <button className={'row' + (dead ? ' dead' : '')} onClick={() => open(t)}><TxnIcon t={t} /><span className="grow"><b>{t.desc}</b><small>{sub}</small></span><span className="right"><Money v={sg * (t.split?.paidBy ? t.split.mine : t.amount) || t.amount} sign={sg > 0} className={dead ? '' : incomeOf(t) || sg > 0 ? 'pos' : t.type === 'transfer' ? 'mov' : ''} />{dead ? <small>{t.status}</small> : t.flagged ? <small className="gold">Flagged</small> : t.split ? <small>{t.split.paidBy ? 'share of' : 'your share'} {s.settings.hideAmounts ? '••' : fmt(t.split.paidBy ? t.amount : t.split.mine)}</small> : !t.reviewed ? <small className="gold">Check</small> : null}</span></button>;
 }
 export const Tick = () => <Check size={16} strokeWidth={3} />;

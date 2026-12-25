@@ -20,7 +20,8 @@ export type TxnType = 'expense' | 'income' | 'transfer' | 'refund' | 'settle' | 
 export type TxnStatus = 'ok' | 'failed' | 'reversed';
 export type Method = 'UPI' | 'Debit card' | 'Credit card' | 'Cash' | 'Bank transfer' | 'ATM' | 'Auto debit' | 'Other';
 export type Source = 'manual' | 'ask' | 'paste' | 'statement' | 'email' | 'sms';
-export interface Share { name: string; share: Paise }
+/** done: the day this friend paid the friend who covered the bill. It is not your money, only a tick for your records. */
+export interface Share { name: string; share: Paise; done?: Day }
 export interface Change { at: number; what: string }
 export interface Txn {
   id: string; type: TxnType; status: TxnStatus;
@@ -35,17 +36,25 @@ export interface Txn {
   refundOf?: string;
   /** The day a failed or reversed payment came back, so the same notice is not used twice. */
   undoneOn?: Day;
-  split?: { paidBy: string | null; mine: Paise; others: Share[] };
+  /** On a refund: how the money that came back is shared, in the same proportions as the bill. */
+  split?: { paidBy: string | null; mine: Paise; others: Share[]; how?: 'equal' | 'amount' | 'percent' | 'parts'; /** The percentages or parts typed, mine first. */ of?: number[] };
   person?: string;
+  /** For settle: the bills this payment is for. Plus when the friend pays you, minus when you pay them. Without it the oldest bills are cleared first. */
+  forBills?: { id: string; amount: Paise }[];
   history?: Change[];
   createdAt: number; updatedAt: number; deleted?: boolean;
 }
 export interface Category { id: string; name: string; kind: 'expense' | 'income'; custom?: boolean; updatedAt: number; deleted?: boolean }
 /** Remembers "this shop is Food" after you correct it once. */
 export interface Rule { id: string; category: string; updatedAt: number; deleted?: boolean }
+/** A friend you share bills with. id is the name in small letters, which is how bills point to them. */
+export interface Person { id: string; name: string; phone?: string; reminded?: number; updatedAt: number; deleted?: boolean }
+/** What the user plans for each week, month or year. */
+export interface Budget { period: 'week' | 'month' | 'year'; startDay: number; income: Paise; limit: Paise }
+/** From an older Arc. Kept so nothing in a phone or backup is lost, but no longer shown. */
 export interface NoSpendDay { id: Day; updatedAt: number; deleted?: boolean }
 export interface Settings {
-  name: string; currency: string; onboarded: boolean; reminderTime: string; autoAdd: boolean; streakOn: boolean; hideAmounts: boolean;
+  name: string; currency: string; onboarded: boolean; reminderTime: string; autoAdd: boolean; streakOn: boolean; budget?: Budget; hideAmounts: boolean;
   pin?: { salt: string; hash: string };
   sheetUrl?: string; sheetKey?: string; sheetEmail?: boolean; sheetV?: number; smsLast?: number; cursor?: number; inboxCursor?: number; lastSync?: number; lastSyncTry?: number; syncError?: string;
   aiKey?: string; aiModel?: string; lastBackup?: number; installDismissed?: boolean;
@@ -65,6 +74,10 @@ export interface Candidate {
   certain?: boolean;
   /** Saved by itself with a guessed category, so it is marked to check. */
   guessed?: boolean;
+  /** A friend with an open bill whose name or number fits. sure: the amount fits a bill too. Worked out fresh each time. */
+  friend?: { name: string; sure: boolean };
+  /** What the user chose: this friend is settling up, or null for "no, it is not". */
+  person?: string | null;
   /** Things the user has already said no to. */
   ignore?: ('dup' | 'pair')[];
   sure: boolean; why?: string; createdAt: number; updatedAt: number; deleted?: boolean;

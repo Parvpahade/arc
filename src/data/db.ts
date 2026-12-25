@@ -1,10 +1,10 @@
 /** Everything lives in this phone's own database (IndexedDB). All parts of one change are saved together or not at all. */
-export type Table = 'accounts' | 'txns' | 'categories' | 'rules' | 'nospend' | 'queue' | 'chat' | 'meta' | 'dirty';
-const TABLES: Table[] = ['accounts', 'txns', 'categories', 'rules', 'nospend', 'queue', 'chat', 'meta', 'dirty'];
+export type Table = 'accounts' | 'txns' | 'categories' | 'rules' | 'nospend' | 'people' | 'queue' | 'chat' | 'meta' | 'dirty';
+const TABLES: Table[] = ['accounts', 'txns', 'categories', 'rules', 'nospend', 'people', 'queue', 'chat', 'meta', 'dirty'];
 let conn: Promise<IDBDatabase> | null = null;
 function open(): Promise<IDBDatabase> {
   conn ??= new Promise((ok, no) => {
-    const r = indexedDB.open('arc-finance', 1);
+    const r = indexedDB.open('arc-finance', 2);
     r.onupgradeneeded = () => TABLES.forEach((t) => r.result.objectStoreNames.contains(t) || r.result.createObjectStore(t, { keyPath: 'id' }));
     r.onsuccess = () => { r.result.onclose = () => { conn = null; }; r.result.onversionchange = () => { r.result.close(); conn = null; }; ok(r.result); };
     r.onerror = () => { conn = null; no(r.error); };

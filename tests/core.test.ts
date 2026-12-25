@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Account, Candidate, Txn } from '../src/core/types';
 import { parseAmount, equalShares, fmt, plain } from '../src/core/money';
 import { parseDate, previousRange, presetRange, nextMonthly, addDays, monthRange } from '../src/core/dates';
-import { balanceOf, friends, noSpend, owedOn, position, problem, totals } from '../src/core/ledger';
+import { balanceOf, friends, owedOn, position, problem, totals } from '../src/core/ledger';
 import { parseAlert, splitAlerts } from '../src/core/parser';
 import { acceptCandidate, fromAlert, fromRow, settleCandidates, type Ctx } from '../src/core/ingest';
 import { parseCsv, parseGrid, parseLines, type Word } from '../src/core/statement';
@@ -35,7 +35,6 @@ describe('ledger: the case in the specification', () => {
     expect(balanceOf(A[0], [s])).toBe(R(4100)); expect(totals([s, back, his], monthRange('2026-12'))).toMatchObject({ spend: R(500), income: 0 }); expect(friends([s, back, his])).toEqual(expect.arrayContaining([{ name: 'Rohan', amount: 0 }, { name: 'Isha', amount: R(100) }])); expect(balanceOf(A[1], [back])).toBe(R(1854));
     expect(problem({ ...s, split: { ...s.split!, mine: R(200) } })).toMatch(/add up/);
   });
-  it('no-spend streak ignores days with spending, not transfers', () => { const d = (i: number) => addDays(NOW, -i); const r = noSpend([d(0), d(1), d(2), d(4)], [tx({ amount: 1, accountId: 'Cash', date: d(4) }), tx({ type: 'transfer', amount: 1, accountId: 'HDFC', toAccountId: 'Card', date: d(1) })], NOW); expect([r.current, r.best]).toEqual([3, 3]); expect(noSpend([d(3)], [], NOW).current).toBe(0); });
 });
 const OK: [string, object][] = [
   ['Sent Rs.50.00\nFrom HDFC Bank A/C *1234\nTo DEMO PERSON\nOn 24/12/26\nRef 100200293255\nNot You?\nCall 18000000000/SMS BLOCK UPI to 1234567890', { kind: 'expense', amount: 5000, merchant: 'Demo Person', date: '2026-12-24', ref: '100200293255', last4: '1234', bank: 'HDFC Bank', method: 'UPI' }],

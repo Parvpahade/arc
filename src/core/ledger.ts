@@ -32,7 +32,7 @@ export const owedOn = (a: Account, txns: Txn[]): Paise => -balanceOf(a, txns) ||
 export function spendOf(t: Txn): Paise {
   if (!live(t)) return 0;
   if (t.type === 'expense') return t.split ? t.split.mine : t.amount;
-  if (t.type === 'refund') return -t.amount;
+  if (t.type === 'refund') return t.split ? -t.split.mine || 0 : -t.amount;
   return 0;
 }
 export const incomeOf = (t: Txn): Paise => (live(t) && t.type === 'income' ? t.amount : 0);
@@ -65,9 +65,10 @@ export function byCategory(txns: Txn[], r: { from: Day; to: Day }): { category: 
 /** Plus: the friend owes you. Minus: you owe the friend. */
 export function friends(txns: Txn[]): { name: string; amount: Paise }[] {
   const m = new Map<string, { name: string; amount: Paise }>();
-  const add = (name: string, v: number) => { const k = name.trim().toLowerCase(); const x = m.get(k) ?? { name: name.trim(), amount: 0 }; x.amount += v; m.set(k, x); };
+  const add = (name: string, v: number) => { const k = name.trim().toLowerCase().replace(/\s+/g, ' '); const x = m.get(k) ?? { name: name.trim(), amount: 0 }; x.amount += v; m.set(k, x); };
   for (const t of txns) {
     if (!live(t)) continue;
+    if (t.split && t.type === 'refund') { t.split.others.forEach((o) => add(o.name, -o.share)); continue; }
     if (t.split) { if (t.split.paidBy === null) t.split.others.forEach((o) => add(o.name, o.share)); else add(t.split.paidBy, -t.split.mine); }
     if (t.type === 'settle' && t.person) add(t.person, t.dir === 'in' ? -t.amount : t.amount);
   }
@@ -91,21 +92,6 @@ export function kindLabel(t: Txn, acc: (id?: string | null) => Account | undefin
   if (t.type === 'expense') return t.split?.paidBy ? 'Paid by ' + t.split.paidBy : isCard(acc(t.accountId)) ? 'Card purchase' : t.category === 'Bank Charges' ? 'Bank charge' : 'Expense';
   return { income: 'Income', refund: 'Refund', settle: 'Settled up', adjust: 'Balance fix' }[t.type];
 }
-/** Marked no-spend days that really had no spending. */
-export function noSpend(marked: Day[], txns: Txn[], now = today()) {
-  const spent = new Set<Day>(); for (const t of txns) if (live(t) && t.type === 'expense') spent.add(t.date);
-  const ok = [...new Set(marked)].filter((d) => !spent.has(d) && d <= now).sort();
-  let best = 0, run = 0, prev = '';
-  const streaks: { from: Day; to: Day; days: number }[] = [];
-  for (const d of ok) {
-    if (prev && daysBetween(prev, d) === 1) { run++; streaks[streaks.length - 1].to = d; streaks[streaks.length - 1].days = run; }
-    else { run = 1; streaks.push({ from: d, to: d, days: 1 }); }
-    best = Math.max(best, run); prev = d;
-  }
-  const last = streaks[streaks.length - 1];
-  const current = last && daysBetween(last.to, now) <= 1 ? last.days : 0;
-  return { days: new Set(ok), current, best, streaks: streaks.reverse(), spentToday: spent.has(now) };
-}
 /** Problems worth telling the user before saving. Null means fine. */
 export function problem(t: Pick<Txn, 'type' | 'amount' | 'accountId' | 'toAccountId' | 'date' | 'split' | 'person'>): string | null {
   if (!Number.isSafeInteger(t.amount) || t.amount <= 0) return 'Enter an amount above zero.';
@@ -115,7 +101,7 @@ export function problem(t: Pick<Txn, 'type' | 'amount' | 'accountId' | 'toAccoun
   if (t.type === 'transfer' && t.accountId === t.toAccountId) return 'Pick two different accounts.';
   if (t.type === 'settle' && !t.person?.trim()) return 'Who did you settle with?';
   if (t.split) {
-    if (t.type !== 'expense') return 'Only an expense can be shared.';
+    if (t.type !== 'expense' && t.type !== 'refund') return 'Only an expense can be shared.';
     if (!t.split.others.length) return 'Add at least one friend.';
     if (t.split.mine < 0 || t.split.others.some((o) => o.share < 0)) return 'Shares cannot be below zero.';
     if (t.split.mine + t.split.others.reduce((s, o) => s + o.share, 0) !== t.amount) return 'The shares must add up to the full amount.';
