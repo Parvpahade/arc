@@ -1,0 +1,8 @@
+// First opening on an iPhone: Safari, the browser inside another app, and the Home Screen app.
+import { Phone, serve, must } from './kit.mjs'; const s = await serve('dist');
+const IOS = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) '; let bad = 0;
+const go = async (name, ua, f) => { const p = await Phone.start({ x: { ARC_UA: ua } }); try { await p.arc(s.url); await f(p); await p.clean(name); console.log('  ok ' + name); } catch (e) { bad = 1; console.log(`FAIL first: ${name}\n${e.message.slice(0, 500)}`); await p.shot('fail-first').catch(() => {}); } await p.stop(); };
+await Promise.all([
+  go('Safari shows Add to Home Screen first', IOS + 'Version/26.2 Mobile/15E148 Safari/604.1', async (p) => { await p.see('First, put Arc on your Home Screen'); const t = await p.text(); must(!t.includes('not in Safari') && t.includes('Add to Home Screen'), t); await p.shot('first-safari'); await p.tap('Use it in Safari anyway'); await p.see('Welcome to Arc'); await p.tap('Continue'); await p.tap('Skip for now'); await p.tap('Start'); await p.see('Add your first account'); await p.shot('first-empty'); for (const t of ['Activity', 'Accounts', 'Insights', 'Settings']) { await p.nav(t); await p.clean('empty ' + t); } await p.see('Arc is open in Safari'); await p.nav('Home'); await p.tap('Expense', '.qa'); await p.see('Add account'); }),
+  go('inside another app it says to open Safari', IOS + 'Mobile/15E148 Instagram 300.0', async (p) => { await p.see('You are not in Safari'); await p.shot('first-inapp'); await p.tap('Copy the link'); }),
+]); console.log(bad ? 'FAILED first' : 'ok first'); await s.stop(); process.exit(bad);

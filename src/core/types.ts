@@ -1,0 +1,68 @@
+import type { Day } from './dates';
+import type { Paise } from './money';
+export type AccountKind = 'bank' | 'current' | 'cash' | 'wallet' | 'card';
+export interface Account {
+  id: string; name: string; institution?: string; kind: AccountKind; last4?: string;
+  /** Money in the account on openingDate. For a card this is what is owed, saved as a positive number. */
+  opening: Paise; openingDate: Day;
+  creditLimit?: Paise; statementDay?: number; dueDay?: number; minDue?: Paise;
+  archived?: boolean; order: number; updatedAt: number; deleted?: boolean;
+}
+/**
+ * expense   money spent (from a bank, cash or card)
+ * income    money earned or received
+ * transfer  between two of your own accounts. To a card it is a card repayment.
+ * refund    a purchase that came back
+ * settle    money given to or taken from a friend to clear a shared bill
+ * adjust    a visible correction so that Arc matches the real balance
+ */
+export type TxnType = 'expense' | 'income' | 'transfer' | 'refund' | 'settle' | 'adjust';
+export type TxnStatus = 'ok' | 'failed' | 'reversed';
+export type Method = 'UPI' | 'Debit card' | 'Credit card' | 'Cash' | 'Bank transfer' | 'ATM' | 'Auto debit' | 'Other';
+export type Source = 'manual' | 'ask' | 'paste' | 'statement' | 'email' | 'sms';
+export interface Share { name: string; share: Paise }
+export interface Change { at: number; what: string }
+export interface Txn {
+  id: string; type: TxnType; status: TxnStatus;
+  amount: Paise;
+  /** adjust and settle can go either way. */
+  dir?: 'in' | 'out';
+  /** null only when a friend paid for a shared bill. */
+  accountId: string | null; toAccountId?: string;
+  date: Day; time?: string;
+  desc: string; category: string; method: Method; note?: string; ref?: string;
+  source: Source; reviewed: boolean; flagged?: boolean;
+  refundOf?: string;
+  /** The day a failed or reversed payment came back, so the same notice is not used twice. */
+  undoneOn?: Day;
+  split?: { paidBy: string | null; mine: Paise; others: Share[] };
+  person?: string;
+  history?: Change[];
+  createdAt: number; updatedAt: number; deleted?: boolean;
+}
+export interface Category { id: string; name: string; kind: 'expense' | 'income'; custom?: boolean; updatedAt: number; deleted?: boolean }
+/** Remembers "this shop is Food" after you correct it once. */
+export interface Rule { id: string; category: string; updatedAt: number; deleted?: boolean }
+export interface NoSpendDay { id: Day; updatedAt: number; deleted?: boolean }
+export interface Settings {
+  name: string; currency: string; onboarded: boolean; reminderTime: string; autoAdd: boolean; streakOn: boolean; hideAmounts: boolean;
+  pin?: { salt: string; hash: string };
+  sheetUrl?: string; sheetKey?: string; sheetEmail?: boolean; cursor?: number; inboxCursor?: number; lastSync?: number; lastSyncTry?: number; syncError?: string;
+  aiKey?: string; aiModel?: string; lastBackup?: number; installDismissed?: boolean;
+}
+export interface Candidate {
+  id: string; source: Source; raw?: string;
+  kind: 'expense' | 'income' | 'transfer' | 'refund' | 'reversal' | 'failed';
+  amount: Paise; date: Day; time?: string; desc: string; category: string; method: Method; ref?: string;
+  bank?: string; last4?: string; balance?: Paise;
+  accountId: string | null; toAccountId?: string;
+  dup: 'none' | 'exact' | 'maybe'; dupOf?: string;
+  /** An entry already in Arc that looks like the other half of a transfer between your own accounts. */
+  pairWith?: string;
+  /** For refunds and reversals: the purchase it belongs to. */
+  original?: string;
+  /** Things the user has already said no to. */
+  ignore?: ('dup' | 'pair')[];
+  sure: boolean; why?: string; createdAt: number; updatedAt: number; deleted?: boolean;
+}
+export interface ChatMsg { id: string; who: 'me' | 'arc'; text: string; at: number; draft?: Partial<Txn> & { amount: Paise; type: TxnType }; saved?: string; txns?: string[]; deleted?: boolean; updatedAt: number }
