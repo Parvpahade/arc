@@ -1,5 +1,5 @@
 // Arc's offline worker. The build fills in the file list. A new version waits until the person taps Update.
-const ID = '4bd4c44cbdf0', BUILD = '2026-12-27 10:02', FILES = ["assets/excel-CeL9Dv7O.js","assets/excel.worker-BxLSBTbw.js","assets/gemini-DhuCAQHM.js","assets/index-CYnGrq-V.js","assets/index-DXjPRfRW.css","assets/pdf-Dtn7RWci.js","assets/pdf.worker.min-B5Yc7dP4.mjs","assets/pdf.worker.min-KjUCs6t_.js","icons/icon-180.png","icons/icon-192.png","icons/icon-48.png","icons/icon-512.png","icons/maskable-512.png","licenses.txt","manifest.webmanifest"];
+const ID = 'f22fec9d1130', BUILD = '2026-12-27 17:22', FILES = ["assets/excel-CeL9Dv7O.js","assets/excel.worker-BxLSBTbw.js","assets/gemini-2umKWRmk.js","assets/index-B_CCAori.js","assets/index-CtSMcVT5.css","assets/pdf-Dtn7RWci.js","assets/pdf.worker.min-B5Yc7dP4.mjs","assets/pdf.worker.min-KjUCs6t_.js","icons/icon-180.png","icons/icon-192.png","icons/icon-48.png","icons/icon-512.png","icons/maskable-512.png","licenses.txt","manifest.webmanifest"];
 const CACHE = 'arc-' + ID;
 self.addEventListener('install', (e) => e.waitUntil((async () => {
   const c = await caches.open(CACHE); const fresh = (u) => new Request(u, { cache: 'reload' });
