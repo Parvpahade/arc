@@ -5,7 +5,9 @@ export const makeKey = () => Array.from(crypto.getRandomValues(new Uint8Array(24
 export const smsCode = (key: string) => key.slice(28);
 export const smsLink = (url: string, key: string) => `${url.trim()}?k=${smsCode(key)}`;
 /** Raised when the script changes in a way the app needs. */
-export const SCRIPT_VERSION = 2;
+export const SCRIPT_VERSION = 3;
+/** From this version on the script takes messages from the iPhone. Newer ones only find more bank mails, so they are advised, not forced. */
+export const SMS_SCRIPT = 2;
 export function sheetScript(key: string, email: boolean): string {
   return `// Arc backup for your own Google Sheet. Paste all of this, then Deploy > New deployment > Web app.
 var KEY = '${key}';
@@ -80,7 +82,7 @@ function table_(t) {
 }
 ${email ? `// Reads only bank payment emails from the last 14 days.
 function readMail() {
-  var q = 'newer_than:14d from:(hdfcbank OR kotak OR icicibank OR sbi OR axisbank OR idfcfirstbank OR indusind OR yesbank OR rblbank OR federalbank OR aubank OR onecard) (debited OR credited OR spent OR withdrawn OR refund OR reversed OR received)';
+  var q = 'newer_than:14d from:(bank.in OR hdfcbank OR hdfc OR kotak OR icicibank OR icici OR sbi OR axisbank OR axis OR idfcfirstbank OR idfcfirst OR indusind OR yesbank OR yes OR rblbank OR rbl OR federalbank OR aubank OR au OR pnb OR bankofbaroda OR canarabank OR unionbankofindia OR idbi OR indianbank OR onecard) (debited OR credited OR spent OR withdrawn OR refund OR reversed OR received)';
   var s = inbox_(), last = s.getLastRow(), seen = {}, i, j; if (last > 1) s.getRange(2, 5, last - 1, 1).getValues().forEach(function (r) { seen[r[0]] = 1; });
   var threads = GmailApp.search(q, 0, 60), list = [];
   for (i = 0; i < threads.length; i++) { var m = threads[i].getMessages(); for (j = 0; j < m.length; j++) if (!seen[m[j].getId()] && m[j].getDate() > new Date(Date.now() - 14 * 864e5)) list.push(m[j]); }

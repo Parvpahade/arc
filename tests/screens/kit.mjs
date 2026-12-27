@@ -4,7 +4,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export function serve(dir, port = 0) {
   const st = { dir: resolve(dir), hits: [] };
-  const s = createServer((q, r) => { const p = new URL(q.url, 'http://x').pathname; st.hits.push(p); if (!p.startsWith('/arc/')) { r.writeHead(404); return r.end(); } let f = join(st.dir, p.slice(5)); if (p.endsWith('/')) f = join(f, 'index.html'); if (!f.startsWith(st.dir) || !existsSync(f) || !statSync(f).isFile()) { r.writeHead(404); return r.end('no'); } r.writeHead(200, { 'Content-Type': TYPES[extname(f)] ?? 'application/octet-stream', 'Cache-Control': 'max-age=600' }); r.end(readFileSync(f)); });
+  const s = createServer((q, r) => { const p = decodeURIComponent(new URL(q.url, 'http://x').pathname); st.hits.push(p); if (!p.startsWith('/arc/')) { r.writeHead(404); return r.end(); } let f = join(st.dir, p.slice(5)); if (p.endsWith('/')) f = join(f, 'index.html'); if (!f.startsWith(st.dir) || !existsSync(f) || !statSync(f).isFile()) { r.writeHead(404); return r.end('no'); } r.writeHead(200, { 'Content-Type': TYPES[extname(f)] ?? 'application/octet-stream', 'Cache-Control': 'max-age=600' }); r.end(readFileSync(f)); });
   return new Promise((ok) => s.listen(port, '127.0.0.1', () => ok({ port: s.address().port, url: `http://localhost:${s.address().port}/arc/`, state: st, stop: () => new Promise((d) => { s.closeAllConnections(); s.close(d); }) })));
 }
 const EL = 'element-6066-11e4-a52e-4f735466cecf';

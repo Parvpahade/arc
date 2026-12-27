@@ -8,12 +8,14 @@ export interface Alert {
   kind: 'expense' | 'income' | 'refund' | 'reversal' | 'failed' | 'atm' | 'repayment';
   amount: Paise; merchant: string; date: Day; dateFound: boolean; time?: string; ref?: string;
   bank?: string; last4?: string; isCard: boolean; method: Method; balance?: Paise; clear: boolean;
+  /** The words fit both ways, in and out, so the direction is only the more likely one. */
+  twoWays?: boolean;
 }
 export type AlertResult = { ok: true; alert: Alert } | { ok: false; why: string };
 
 const BANKS: [string, RegExp][] = [
   ['HDFC Bank', /\bhdfc\s*(bank|bk)?\b|hdfcbk/i], ['Kotak811', /\b(kotak\s*811|811)\b/i], ['Kotak Mahindra Bank', /\bkotak\b|\bkmbl\b/i],
-  ['ICICI Bank', /\bicici\b/i], ['SBI', /\bsbi\b|state bank of india/i], ['Axis Bank', /\baxis\b/i], ['IDFC First Bank', /\bidfc\b/i], ['Yes Bank', /\byes bank\b/i],
+  ['ICICI Bank', /\bicici\b|\bimobile\b/i], ['SBI', /\bsbi\b|state bank of india/i], ['Axis Bank', /\baxis\b/i], ['IDFC First Bank', /\bidfc\b/i], ['Yes Bank', /\byes bank\b/i],
   ['Bank of Baroda', /\bbank of baroda\b|\bbob\b/i], ['PNB', /\bpnb\b|punjab national/i], ['Canara Bank', /\bcanara\b/i], ['Union Bank', /\bunion bank\b/i], ['IndusInd Bank', /\bindusind\b/i],
   ['Federal Bank', /\bfederal bank\b|\bfi\.money\b|\bjupiter\b/i], ['RBL Bank', /\brbl\b/i], ['AU Bank', /\bau (small finance )?bank\b/i], ['Bank of Maharashtra', /\bbank of maharashtra\b|\bmahabank\b/i], ['Bank of India', /\bbank of india\b|\bboi\b/i],
   ['American Express', /\bamex\b|american express/i], ['Paytm', /\bpaytm (payments )?bank\b/i], ['OneCard', /\bonecard\b/i], ['Slice', /\bslice\b/i],
@@ -49,16 +51,21 @@ export function tidyName(raw: string): string {
   if (!s) return '';
   return s === s.toUpperCase() || s === s.toLowerCase() ? s.toLowerCase().replace(/(^|[\s.&-])([a-z])/g, (_, a, b) => a + b.toUpperCase()) : s;
 }
-const STOP = String.raw`(?=\s+(?:on|dated|ref|refno|upi|avl|avail|via|using|by|from|not|if|call|is|has|for|bal|umrn|info|thru|through|w\.e\.f)\b|\s*[.;,:(\n]|\s+\d{1,2}[-/]|\s*$)`;
+const STOP = String.raw`(?=\s+(?:successfully|successful|was|on|dated|ref|refno|upi|avl|avail|via|using|by|from|not|if|call|is|has|for|bal|umrn|info|thru|through|w\.e\.f|in (?:your|a\/?c|account))\b|\s*[.;,:(\n]|\s+\d{1,2}[-/]|\s*$)`;
 const PACKED = /\b((?:UPI\/P2[MA]|IMPS|NEFT)\/\d{6,}\/[^.;,\n]+)/i;
+/** HDFC's mails write the name after the address: "to VPA name@okaxis SUNITA DEVI on 27-12-26". */
+const AFTER_VPA = /\b(?:[Tt]o|[Bb]y|[Ff]rom|[Tt]owards)\s+(?:VPA\s+)?[\w.-]+@[A-Za-z][\w.]*\s+([A-Z][A-Za-z.&']*(?: [A-Z][A-Za-z.&']*){0,5})(?=\s+on\b)/;
+/** "Sunita Devi paid you ₹10", as payment apps put it. */
+const INWARD = /\b(?:paid|sent|transferred)\s+(?:you\b|(?:rs\.?|inr|₹)\s?[\d,.]+\s+to\s+(?:you\b|your\s+(?:\w+\s+){0,3}?(?:a\/?c|account|upi|wallet)\b))/i;
+const SENDER = /(?:^|\n|[.!:]\s)\s*([A-Z][A-Za-z .&'-]{1,44}?)\s+(?:has\s+|have\s+|just\s+)?(?:paid|sent|transferred)\s+(?:you\b|(?:Rs|INR|₹))/;
 const OUT_NAMES = [
-  PACKED,
+  AFTER_VPA, PACKED,
   /\b(?:to|towards)\s+(?:VPA\s+)?([A-Za-z0-9][\w.-]*@[A-Za-z][\w.]*)(?:\s*\(([^)]+)\))?/i,
   /\bInfo\b\s*[:\-]\s*([^.;\n]+)/i, /;\s*([A-Za-z][^;.\n]{1,40}?)\s+credited\b/i,
   new RegExp(String.raw`\b(?:at|to|towards|on|for)\s+(?!(?:your|a\/?c|acct?|account|ac|card|hdfc bank|kotak bank|block|report|the|call|rs|inr|upi|chq|ref|vpa|be|mobile|date)\b)([A-Za-z][A-Za-z0-9 .&'*/_-]{1,44}?)${STOP}`, 'i'),
 ];
 const IN_NAMES = [
-  PACKED,
+  AFTER_VPA, PACKED,
   /\b(?:from|by)\s+(?:(?:a\/?c|account)\s+linked\s+to\s+)?(?:VPA\s+)?([A-Za-z0-9][\w.-]*@[A-Za-z][\w.]*)(?:\s*\(([^)]+)\))?/i,
   /\bInfo\b\s*[:\-]\s*([^.;\n]+)/i,
   new RegExp(String.raw`\b(?:from|by|for)\s+(?!(?:your|a\/?c|acct?|account|ac|card|rs|inr|the|upi|neft|imps|rtgs|vpa|transfer|cash|mobile)\b)([A-Za-z][A-Za-z0-9 .&'*/_-]{1,44}?)${STOP}`, 'i'),
@@ -76,7 +83,7 @@ function nameFrom(list: RegExp[], text: string) {
   return '';
 }
 const refOf = (t: string) => {
-  for (const re of [...REF_PATTERNS, /\bUPI(?:\s*Ref)?[\s:/.-]*(?:no\.?\s*)?(?:P2[MA]\/)?(\d{9,16})\b/i, /\b(?:txn|transaction)\s*(?:id|no|ref)?\.?\s*[:#-]?\s*([A-Z]{0,5}\d{9,16})\b/i, /\(UPI\s+(\d{9,16})\)/i]) { const m = re.exec(t); if (m?.[1]) return m[1]; }
+  for (const re of [...REF_PATTERNS, /\breference\s*(?:no\.?|number|id)?\s*(?:is)?\s*:?\s*([A-Z]{0,5}\d{9,16})\b/i, /\bUPI(?:\s*Ref)?[\s:/.-]*(?:no\.?\s*)?(?:P2[MA]\/)?(\d{9,16})\b/i, /\b(?:txn|transaction)\s*(?:id|no|ref)?\.?\s*[:#-]?\s*([A-Z]{0,5}\d{9,16})\b/i, /\(UPI\s+(\d{9,16})\)/i]) { const m = re.exec(t); if (m?.[1]) return m[1]; }
   return undefined;
 };
 function amountIn(text: string): Paise | null {
@@ -110,8 +117,11 @@ export function parseAlert(input: string, received?: Date): AlertResult {
   if (c.kind === 'upcoming') return { ok: false, why: 'This is about a future payment. No money has moved yet.' };
   if (!amount) return { ok: false, why: 'No amount found in this message.' };
   const failed = /\b(declined|failed|unsuccessful|could not be (?:processed|completed)|not (?:been )?(?:processed|successful))\b/i.test(news);
-  const debited = /\b(debited|spent|withdrawn|withdrawal|purchase|paid|sent|deducted|charged|used for)\b/i.test(news) || /\bdebit by transfer\b/i.test(news);
-  const credited = /\b(credited|received|deposited|refund(?:ed)?|credit of|added to)\b/i.test(news);
+  if (/\brequest(?:ed|s|ing)?\b/i.test(news) && !/\b(debited|credited|spent|withdrawn)\b/i.test(news)) return { ok: false, why: 'This is a request for money. Nothing has moved yet.' };
+  if (!failed && /\b(pending|processing|in progress)\b/i.test(news) && !/\b(debited|credited|spent|withdrawn|received)\b/i.test(news)) return { ok: false, why: 'This payment is not finished yet.' };
+  const inward = (INWARD.test(news) || (/\b(credited|received|deposited)\b/i.test(news) && /\b(?:sent|paid|transferred) by\b/i.test(news) && !/\bdebited\b/i.test(news))) && !/\byou(?:'ve| have)?\s+(?:paid|sent|transferred)\s+(?!you\b)/i.test(news);
+  const credited = inward || /\b(credited|received|deposited|refund(?:ed)?|credit of|added to)\b/i.test(news);
+  const debited = (!credited && /\b(?:payment|transfer|transaction)\b[\s\S]{0,90}\b(?:successful|successfully|completed|done)\b|\btransferred\b/i.test(news)) || /\b(debited|spent|withdrawn|withdrawal|purchase|paid|sent|deducted|charged|used for)\b/i.test(news) || /\bdebit by transfer\b/i.test(news);
   if (!failed && !debited && !credited && c.kind !== 'reversal') return { ok: false, why: c.kind === 'non_financial' ? 'This does not look like a payment message.' : 'I could not tell if money came in or went out.' };
   if (!failed && c.kind === 'non_financial' && !/\ba\/?c|account|card|upi|vpa\b/i.test(text)) return { ok: false, why: 'This looks like an offer, not a payment.' };
   if (!failed && /\b(pre-?approved|eligible for|apply now|claim now|shop now|buy now|t&c apply|flat (?:rs|inr|₹)|win )\b/i.test(text) && !/\bdebited|spent\b/i.test(text)) return { ok: false, why: 'This looks like an offer, not a payment.' };
@@ -124,14 +134,14 @@ export function parseAlert(input: string, received?: Date): AlertResult {
   else if (isCard && /\bpayment\b[^.]{0,60}\b(received|credited)\b|\b(received|credited)\b[^.]{0,60}\b(payment|towards your[^.]{0,30}card)\b/i.test(text) && !/\bspent|debited\b/i.test(text)) kind = 'repayment';
   else {
     // "debited from your account and credited to shop@upi" is money out. "credited to your account" alone is money in.
-    const myCredit = /\bcredited\s+(?:to|in|into)\s+(?:your\s+)?(?:\w+\s+){0,3}?(?:a\/?c|acct?|account)\b|\b(?:a\/?c|acct?|account)\s*(?:no\.?)?\s*[\w*.]*\s+(?:is\s+|has been\s+)?credited\b|\breceived\s+(?:rs|inr|₹)/i.test(text);
-    const out = debited && !(credited && myCredit && !/\bdebited|spent|withdrawn|sent\b/i.test(text));
+    const myCredit = /\bcredited\s+(?:to|in|into)\s+(?:your\s+)?(?:\w+\s+){0,3}?(?:a\/?c|acct?|account)\b|\b(?:a\/?c|acct?|account)\s*(?:no\.?)?\s*[\w*.]*\s+(?:is\s+|has been\s+)?credited\b|\breceived\s+(?:rs|inr|₹)|(?:rs\.?|inr|₹)\s?[\d,.]+\s+(?:was\s+|has been\s+)?received\b|\b(?:payment|money)\s+received\b/i.test(text);
+    const out = debited && !inward && !(credited && myCredit && !/\bdebited|spent|withdrawn|sent\b/i.test(text));
     kind = out ? (/\b(withdrawn|withdrawal)\b/i.test(text) && /\b(atm|cash|withdrawn)\b/i.test(text) ? 'atm' : 'expense') : 'income';
   }
   const names = kind === 'income' || kind === 'refund' || kind === 'repayment' ? IN_NAMES : OUT_NAMES;
   // Look after the amount first, so greetings and sign-offs are not mistaken for a shop.
   const at = text.search(/(?:rs\.?|inr|₹)\s?[\d,]+|\bby\s+[\d,]+/i);
-  let merchant = nameFrom(names, at >= 0 ? text.slice(at) : text) || (kind === 'reversal' || kind === 'failed' ? nameFrom(OUT_NAMES, text) : '');
+  let merchant = (inward && kind === 'income' ? tidyName(SENDER.exec(text)?.[1] ?? '') : '') || nameFrom(names, at >= 0 ? text.slice(at) : text) || (kind === 'reversal' || kind === 'failed' ? nameFrom(OUT_NAMES, text) : '');
   if (kind === 'atm') merchant = 'ATM withdrawal'; if (kind === 'repayment') merchant = 'Card payment received';
   if (!merchant && kind === 'income' && /\binterest\b/i.test(text)) merchant = 'Interest';
   if (!merchant && /\bcharges?|\bfee\b/i.test(text)) merchant = 'Bank charges';
@@ -141,7 +151,7 @@ export function parseAlert(input: string, received?: Date): AlertResult {
   const bm = BAL.exec(text); const bal = bm ? parseAmount(bm[1].replace('-', '')) : null;
   const last4 = findLast4(text), ref = refOf(text), bank = findBank(text);
   const methodText = text;
-  return { ok: true, alert: { kind, amount, merchant, date: date!, dateFound, time: parseTime(text.replace(/\d{1,4}[-/][A-Za-z0-9]{1,3}[-/]\d{2,4}:?/g, ' ')), ref, bank, last4, isCard, method: methodOf(methodText, isCard, kind), balance: bal == null || isCard ? undefined : bm![1].startsWith('-') ? -bal : bal, clear: !!merchant && (kind === 'expense' || kind === 'income' || kind === 'atm') } };
+  return { ok: true, alert: { kind, amount, merchant, date: date!, dateFound, time: parseTime(text.replace(/\d{1,4}[-/][A-Za-z0-9]{1,3}[-/]\d{2,4}:?/g, ' ')), ref, bank, last4, isCard, method: methodOf(methodText, isCard, kind), balance: bal == null || isCard ? undefined : bm![1].startsWith('-') ? -bal : bal, twoWays: (credited && debited && !inward && !/\bdebited\b/i.test(news)) || /\breceived by (?!you\b)/i.test(news), clear: !!merchant && (kind === 'expense' || kind === 'income' || kind === 'atm') } };
 }
 /** Several messages pasted together: split on blank lines, or on new lines that each start like a bank alert. */
 export function splitAlerts(text: string): string[] {

@@ -53,7 +53,7 @@ export const markWaiting = (rows: { id: string; at: number }[]) => inOrder(() =>
 export const markSent = (rows: { id: string; at: number }[]) => inOrder(async () => { const now = new Map((await waiting()).map((x) => [x.id, x.at])); await write([{ table: 'dirty', del: rows.filter((r) => (now.get(r.id) ?? 0) <= r.at).map((r) => r.id) }]); });
 let onChange: (() => void) | undefined; export const whenChanged = (f: () => void) => { onChange = f; };
 export const saveSettings = (p: Partial<Settings>) => commit([], { settings: p });
-export const ctx = () => ({ accounts: state.accounts, txns: state.txns, rules: state.rules, people: state.people });
+export const ctx = () => ({ accounts: state.accounts, txns: state.txns, rules: state.rules, people: state.people, upiAccount: state.settings.upiAccount });
 
 const NAMES: Partial<Record<keyof Txn, string>> = { amount: 'amount', date: 'date', desc: 'name', category: 'category', accountId: 'account', toAccountId: 'to account', type: 'type', status: 'status', note: 'note', method: 'method', split: 'shares', dir: 'direction', person: 'friend', forBills: 'bills', flagged: 'flag' };
 export async function saveTxn(t: Omit<Txn, 'id' | 'createdAt' | 'updatedAt' | 'history'> & { id?: string }): Promise<string> {
@@ -110,7 +110,7 @@ export async function undoAccept(r: Pick<Accepted, 'undo'>) {
 export const queueAdd = (cs: Candidate[]) => commit([{ table: 'queue', put: cs }]); export const queueDrop = (ids: string[]) => commit([{ table: 'queue', del: ids }]);
 
 export interface Backup { app: 'arc-finance'; version: 1; at: string; settings: Partial<Settings>; accounts: Account[]; txns: Txn[]; categories: Category[]; rules: Rule[]; nospend: NoSpendDay[]; people: Person[]; queue: Candidate[] }
-export function makeBackup(): Backup { const { pin: _p, sheetKey: _k, sheetUrl: _u, aiKey: _a, cursor: _c, inboxCursor: _i, ...settings } = state.settings; const { accounts, txns, categories, rules, nospend, people, queue } = state; return { app: 'arc-finance', version: 1, at: new Date().toISOString(), settings, accounts, txns, categories, rules, nospend, people, queue }; }
+export function makeBackup(): Backup { const { pin: _p, sheetKey: _k, sheetUrl: _u, aiKey: _a, cursor: _c, inboxCursor: _i, inboxLog: _l, inboxCheck: _n, upiAccount: _w, ...settings } = state.settings; const { accounts, txns, categories, rules, nospend, people, queue } = state; return { app: 'arc-finance', version: 1, at: new Date().toISOString(), settings, accounts, txns, categories, rules, nospend, people, queue }; }
 const DAMAGED = 'This backup file is damaged, so nothing was changed.';
 export function readBackup(text: string): Backup {
   let b: any; try { b = JSON.parse(text.replace(/^\ufeff/, '')); } catch { throw new Error('This file is not an Arc backup.'); }

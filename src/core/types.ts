@@ -19,7 +19,7 @@ export interface Account {
 export type TxnType = 'expense' | 'income' | 'transfer' | 'refund' | 'settle' | 'adjust';
 export type TxnStatus = 'ok' | 'failed' | 'reversed';
 export type Method = 'UPI' | 'Debit card' | 'Credit card' | 'Cash' | 'Bank transfer' | 'ATM' | 'Auto debit' | 'Other';
-export type Source = 'manual' | 'ask' | 'paste' | 'statement' | 'email' | 'sms';
+export type Source = 'manual' | 'ask' | 'paste' | 'statement' | 'email' | 'sms' | 'app';
 /** done: the day this friend paid the friend who covered the bill. It is not your money, only a tick for your records. */
 export interface Share { name: string; share: Paise; done?: Day }
 export interface Change { at: number; what: string }
@@ -33,6 +33,12 @@ export interface Txn {
   date: Day; time?: string;
   desc: string; category: string; method: Method; note?: string; ref?: string;
   source: Source; reviewed: boolean; flagged?: boolean;
+  /** Which app the notification came from, when source is app. */
+  via?: string;
+  /** Other ways the same payment was also told: sms, email or another app. */
+  also?: string[];
+  /** The account is the usual one for payment apps, not named by the message. A bank message may still correct it. */
+  assumed?: boolean;
   refundOf?: string;
   /** The day a failed or reversed payment came back, so the same notice is not used twice. */
   undoneOn?: Day;
@@ -56,11 +62,20 @@ export interface NoSpendDay { id: Day; updatedAt: number; deleted?: boolean }
 export interface Settings {
   name: string; currency: string; onboarded: boolean; reminderTime: string; autoAdd: boolean; streakOn: boolean; budget?: Budget; hideAmounts: boolean;
   pin?: { salt: string; hash: string };
-  sheetUrl?: string; sheetKey?: string; sheetEmail?: boolean; sheetV?: number; smsLast?: number; cursor?: number; inboxCursor?: number; lastSync?: number; lastSyncTry?: number; syncError?: string;
+  sheetUrl?: string; sheetKey?: string; sheetEmail?: boolean; sheetV?: number; smsLast?: number;
+  /** The last real bank message. smsLast also counts tests, which only prove that the link works. */
+  bankLast?: number;
+  /** The user has chosen themself whether clear messages are saved, so Arc leaves that switch alone. */
+  autoSet?: boolean;
+  /** Google Pay, PhonePe and Paytm do not say which bank account was used. This one is taken then. */
+  upiAccount?: string;
+  /** The last messages that arrived and what became of each. Stays on this phone. */
+  inboxLog?: Arrived[]; inboxCheck?: number; cursor?: number; inboxCursor?: number; lastSync?: number; lastSyncTry?: number; syncError?: string;
   aiKey?: string; aiModel?: string; lastBackup?: number; installDismissed?: boolean;
 }
+export interface Arrived { id: string; at: number; text: string; from: string; what: 'saved' | 'waits' | 'repeat' | 'test' | 'no'; why?: string }
 export interface Candidate {
-  id: string; source: Source; raw?: string;
+  id: string; source: Source; via?: string; also?: string[]; assumed?: boolean; raw?: string;
   kind: 'expense' | 'income' | 'transfer' | 'refund' | 'reversal' | 'failed';
   amount: Paise; date: Day; time?: string; desc: string; category: string; method: Method; ref?: string;
   bank?: string; last4?: string; balance?: Paise;
