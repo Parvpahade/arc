@@ -20,6 +20,9 @@ const BANKS: [string, RegExp][] = [
   ['Federal Bank', /\bfederal bank\b|\bfi\.money\b|\bjupiter\b/i], ['RBL Bank', /\brbl\b/i], ['AU Bank', /\bau (small finance )?bank\b/i], ['Bank of Maharashtra', /\bbank of maharashtra\b|\bmahabank\b/i], ['Bank of India', /\bbank of india\b|\bboi\b/i],
   ['American Express', /\bamex\b|american express/i], ['Paytm', /\bpaytm (payments )?bank\b/i], ['OneCard', /\bonecard\b/i], ['Slice', /\bslice\b/i],
 ];
+/** The iPhone always knows an app's code, but not always its name. */
+const APPS: [RegExp, string][] = [[/^com\.google\.paisa/, 'Google Pay'], [/^com\.phonepe\./i, 'PhonePe'], [/^com\.one97\./, 'Paytm'], [/npci|\bbhim\b/i, 'BHIM'], [/payzapp/i, 'PayZapp'], [/^in\.amazon|^com\.amazon/i, 'Amazon'], [/^com\.dreamplug|\bcred\b/i, 'CRED'], [/kotak811/i, 'Kotak811'], [/kotak/i, 'Kotak Bank'], [/hdfc/i, 'HDFC Bank'], [/icici|imobile/i, 'ICICI Bank'], [/\bsbi|onlinesbi/i, 'SBI'], [/axis/i, 'Axis Bank'], [/idfc/i, 'IDFC First Bank'], [/indusind/i, 'IndusInd Bank'], [/yesbank/i, 'Yes Bank']];
+export const appName = (code: string) => APPS.find(([re]) => re.test(code))?.[1] ?? '';
 export function findBank(text: string): string | undefined {
   // The bank that sent it usually signs off, or is named beside the account. Handles such as name@okhdfcbank are not the sender.
   const t = text.replace(/[\w.-]+@\w+/g, ' ');
@@ -83,7 +86,7 @@ function nameFrom(list: RegExp[], text: string) {
   return '';
 }
 const refOf = (t: string) => {
-  for (const re of [...REF_PATTERNS, /\breference\s*(?:no\.?|number|id)?\s*(?:is)?\s*:?\s*([A-Z]{0,5}\d{9,16})\b/i, /\bUPI(?:\s*Ref)?[\s:/.-]*(?:no\.?\s*)?(?:P2[MA]\/)?(\d{9,16})\b/i, /\b(?:txn|transaction)\s*(?:id|no|ref)?\.?\s*[:#-]?\s*([A-Z]{0,5}\d{9,16})\b/i, /\(UPI\s+(\d{9,16})\)/i]) { const m = re.exec(t); if (m?.[1]) return m[1]; }
+  for (const re of [...REF_PATTERNS, /\breference\s*(?:no\.?|number|id)?\s*(?:is)?\s*:?\s*([A-Z]{0,5}\d{9,16})\b/i, /\bUPI(?:\s*Ref)?[\s:/.-]*(?:no\.?\s*)?(?:P2[MA]\/)?(\d{9,16})\b/i, /\bref(?:no)?\s*[-:]\s*(\d{9,16})\b/i, /\b(?:txn|transaction)\s*(?:id|no|ref)?\.?\s*[:#-]?\s*([A-Z]{0,5}\d{9,16})\b/i, /\(UPI\s+(\d{9,16})\)/i]) { const m = re.exec(t); if (m?.[1]) return m[1]; }
   return undefined;
 };
 function amountIn(text: string): Paise | null {

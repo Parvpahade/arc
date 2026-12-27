@@ -3,6 +3,10 @@ import type { Paise } from './money';
 export type AccountKind = 'bank' | 'current' | 'cash' | 'wallet' | 'card';
 export interface Account {
   id: string; name: string; institution?: string; kind: AccountKind; last4?: string;
+  /** Other last digits the bank writes for this account, such as its debit card. Added only after the user said yes. */
+  digits?: string[];
+  /** When the starting balance was typed. A message from earlier that same day may already be in it. */
+  openedAt?: number;
   /** Money in the account on openingDate. For a card this is what is owed, saved as a positive number. */
   opening: Paise; openingDate: Day;
   creditLimit?: Paise; statementDay?: number; dueDay?: number; minDue?: Paise;
@@ -70,10 +74,25 @@ export interface Settings {
   /** Google Pay, PhonePe and Paytm do not say which bank account was used. This one is taken then. */
   upiAccount?: string;
   /** The last messages that arrived and what became of each. Stays on this phone. */
-  inboxLog?: Arrived[]; inboxCheck?: number; cursor?: number; inboxCursor?: number; lastSync?: number; lastSyncTry?: number; syncError?: string;
+  inboxLog?: Arrived[]; /** When each part of automatic tracking was last seen working. Stays on this phone. */ track?: Track; inboxCheck?: number; cursor?: number; inboxCursor?: number; lastSync?: number; lastSyncTry?: number; syncError?: string;
   aiKey?: string; aiModel?: string; lastBackup?: number; installDismissed?: boolean;
 }
-export interface Arrived { id: string; at: number; text: string; from: string; what: 'saved' | 'waits' | 'repeat' | 'test' | 'no'; why?: string }
+export type Way = 'sms' | 'app' | 'email';
+export interface Arrived { id: string; at: number; text: string; from: string; what: 'saved' | 'waits' | 'repeat' | 'test' | 'no'; why?: string; way?: Way; bank?: string; dir?: 'in' | 'out' }
+export interface Track {
+  /** The last real bank message, notification and email that reached the Sheet. */
+  sms?: number; app?: number; email?: number;
+  /** The last test each shortcut sent. */
+  testSms?: number; testApp?: number;
+  /** A notification came, but without an amount in it. The iPhone hides it when previews are off. */
+  bare?: number; bareApp?: string;
+  /** A notification came without the name of its app. An older Arc Alerts does that on some iPhones. */
+  nameless?: number;
+  /** The last payment saved without a tap, and the last message that could not be read. */
+  saved?: number; savedId?: string; failed?: number; failedWhy?: string;
+  /** Arc sent itself a test through the same link the shortcuts use. */
+  line?: number; lineError?: string;
+}
 export interface Candidate {
   id: string; source: Source; via?: string; also?: string[]; assumed?: boolean; raw?: string;
   kind: 'expense' | 'income' | 'transfer' | 'refund' | 'reversal' | 'failed';

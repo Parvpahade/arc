@@ -1,7 +1,7 @@
 /** One pipeline for every automatic source: pasted alerts, statements, bank emails, shared messages. */
 import type { Account, Candidate, Person, Rule, Source, Txn } from './types';
 import { billsFor, keyOf, people as booksOf, refundSplit, type PersonBook } from './split';
-import { findBank, parseAlert, sameBank } from './parser';
+import { appName, findBank, parseAlert, sameBank } from './parser';
 import { guessCategory } from './categories';
 import { daysBetween, type Day } from './dates';
 import { isCard, live } from './ledger';
@@ -13,17 +13,20 @@ export interface Ctx { accounts: Account[]; txns: Txn[]; rules: Rule[]; people?:
 const words = (s: string) => new Set(s.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(' ').filter((w) => w.length > 2 && !/^(upi|the|and|bank|payment|ltd|pvt)$/.test(w)));
 export const alike = (a: string, b: string) => { const x = words(a), y = words(b); if (!x.size || !y.size) return false; for (const w of x) for (const v of y) if (w === v || (w.length > 4 && v.length > 4 && (w.startsWith(v) || v.startsWith(w)))) return true; return false; };
 
+/** Every last-digits number the user has confirmed for this account. */
+export const digitsOf = (a: Account) => [a.last4, ...(a.digits ?? [])].filter((d): d is string => !!d);
 export function matchAccount(ctx: Ctx, bank?: string, last4?: string, card?: boolean): { id: string | null; sure: boolean } {
   const pool = ctx.accounts.filter((a) => !a.deleted && !a.archived && a.kind !== 'cash');
   if (last4) {
-    const hit = pool.filter((a) => a.last4 && (a.last4 === last4 || (last4.length === 3 && a.last4.endsWith(last4))));
-    if (hit.length === 1) { const own = findBank(hit[0].institution || hit[0].name); return { id: hit[0].id, sure: !bank || !own || sameBank(own, bank) }; }
+    const hit = pool.filter((a) => digitsOf(a).some((d) => d === last4 || (last4.length === 3 && d.endsWith(last4)))); const other = (a: Account) => { const own = findBank(a.institution || a.name); return !!bank && !!own && !sameBank(own, bank); };
+    // The same digits at another bank are a coincidence, never the same account.
+    if (hit.length === 1 && !other(hit[0])) return { id: hit[0].id, sure: true };
     if (hit.length > 1) { const b = hit.filter((a) => sameBank(a.institution || a.name, bank)); if (b.length === 1) return { id: b[0].id, sure: true }; }
   }
   if (bank) {
     const b = pool.filter((a) => (sameBank(a.institution || a.name, bank) || sameBank(a.name, bank)) && (card === undefined || isCard(a) === card));
     // A different number saved on that account means the message is about some other account.
-    const free = b.filter((a) => !last4 || !a.last4);
+    const free = b.filter((a) => !last4 || !digitsOf(a).length);
     // Kotak and Kotak811 are one bank, but only a Kotak811 notice names the second.
     const own = bank === 'Kotak811' && free.length > 1 ? free.filter((a) => /811/.test(a.institution + ' ' + a.name)) : []; if (own.length === 1) return { id: own[0].id, sure: !last4 };
     if (free.length === 1) return { id: free[0].id, sure: !last4 || b.length === 1 };
@@ -67,9 +70,9 @@ const noName = (d: string) => /^(?:Payment|Money received)$/.test(d);
 const sameStory = (a: Seen, b: Seen) => minutes(a, b) <= 5 || noName(a.desc) || noName(b.desc) || alike(a.desc, b.desc) || sameRef(a.ref, b.ref);
 /** Two messages about one payment that are both still waiting become one. The one that names the account is kept. */
 export function joinTwins(waiting: Candidate[], fresh: Candidate[]): { put: Candidate[]; del: string[]; gone: Map<string, string> } {
-  const all = new Map(waiting.map((c) => [c.id, c])); const put = new Map<string, Candidate>(), del: string[] = [], gone = new Map<string, string>(); const vague = (c: Candidate) => !c.accountId || !!c.assumed;
+  const all = new Map(waiting.map((c) => [c.id, c])); const put = new Map<string, Candidate>(), del: string[] = [], gone = new Map<string, string>(); const vague = (c: Candidate) => !c.accountId || !!c.assumed; const others = (a: Candidate, b: Candidate) => !!a.bank && !!b.bank && !sameBank(a.bank, b.bank);
   for (const c of fresh) {
-    const q = c.kind !== 'income' && c.kind !== 'expense' ? undefined : [...all.values()].filter((x) => x.kind === c.kind && x.amount === c.amount && twin(x, c) && sameStory(x, c) && (vague(x) || vague(c) || x.accountId === c.accountId) && !clearlyDifferent(x.ref, c.ref)).sort((a, b) => minutes(a, c) - minutes(b, c))[0];
+    const q = c.kind !== 'income' && c.kind !== 'expense' ? undefined : [...all.values()].filter((x) => x.kind === c.kind && x.amount === c.amount && !others(x, c) && twin(x, c) && sameStory(x, c) && (vague(x) || vague(c) || x.accountId === c.accountId) && !clearlyDifferent(x.ref, c.ref)).sort((a, b) => minutes(a, c) - minutes(b, c))[0];
     if (!q) { all.set(c.id, c); put.set(c.id, c); continue; }
     const [keep, drop] = (vague(q) && !vague(c)) || (!q.accountId && c.accountId) || (vague(q) === vague(c) && !q.certain && c.certain) ? [c, q] : [q, c]; const named = noName(keep.desc) && !noName(drop.desc);
     const one: Candidate = { ...keep, ref: keep.ref ?? drop.ref, last4: keep.last4 ?? drop.last4, ...(named ? { desc: drop.desc, category: drop.category } : {}), also: [...new Set([...(keep.also ?? []), ...heard(drop)])] };
@@ -92,6 +95,9 @@ export function settleCandidates(list: Candidate[], ctx: Ctx): Candidate[] {
   const seenRef = new Map<string, Candidate>(); const accs = new Map(ctx.accounts.map((a) => [a.id, a])); const card = (id: string | null) => isCard(accs.get(id ?? ''));
   // A reversed payment explains two statement rows: the money going out and the same money coming back.
   const slot = (c: Candidate, t: Txn) => (c.kind === 'reversal' && t.status === 'reversed' ? 'back:' : '') + t.id;
+  // Two banks never tell about the same side of one payment. An account that was only assumed is judged by the app that told it.
+  const bankOf = (x: Txn) => { const a = accs.get(x.accountId ?? ''); return x.assumed ? findBank(x.via ?? '') : a && (findBank(a.institution || a.name) ?? a.institution); };
+  const others = (c: Candidate, t: Txn) => { if (t.type === 'transfer' || c.source === 'statement') return false; const b = bankOf(t); return !!c.bank && !!b && !sameBank(c.bank, b); };
   const rows = list.map((c0) => {
     const c: Candidate = { ...c0, dup: 'none', dupOf: undefined, pairWith: undefined, friend: undefined };
     const into = c.kind === 'income' || c.kind === 'refund' || c.kind === 'reversal' || (c.kind === 'transfer' && c.toAccountId != null && c.accountId == null);
@@ -100,7 +106,7 @@ export function settleCandidates(list: Candidate[], ctx: Ctx): Candidate[] {
       // A reversal is saved either as a refund, or as a mark on the payment it undid.
       if (c.kind === 'reversal') return (t.type === 'refund' || t.status === 'reversed') && (!mine || t.accountId === mine);
       if (c.kind === 'failed' && t.status === 'ok') return false;
-      if (!mine) return t.type === 'transfer' || inflow(t) === into;
+      if (!mine) return t.type === 'transfer' || (inflow(t) === into && !others(c, t));
       if (t.type === 'transfer') return into ? t.toAccountId === mine : t.accountId === mine;
       return t.accountId === mine && inflow(t) === into;
     };
@@ -120,7 +126,7 @@ export function settleCandidates(list: Candidate[], ctx: Ctx): Candidate[] {
   for (const { c, touches, same, keep } of rows) {
     if (c.dup !== 'none' || keep.includes('dup') || c.kind === 'failed') continue;
     for (const t of same) {
-      if (usedDup.has(slot(c, t)) || t.status === 'failed' || !(touches(t) || ((c.assumed || t.assumed) && t.type === c.kind && twin(c, t)))) continue; const back = c.kind === 'reversal' && t.status === 'reversed'; const on = back ? t.undoneOn : t.date;
+      if (usedDup.has(slot(c, t)) || t.status === 'failed' || !(touches(t) || ((c.assumed || t.assumed) && t.type === c.kind && !others(c, t) && twin(c, t)))) continue; const back = c.kind === 'reversal' && t.status === 'reversed'; const on = back ? t.undoneOn : t.date;
       if (!on) { if (t.date <= c.date && daysBetween(t.date, c.date) <= 90) near.push({ c, t, rank: 20, exact: false }); continue; }
       // Two statements of one account always give a payment the same day.
       const st = c.source === 'statement', ts = t.source === 'statement'; const gap = Math.abs(daysBetween(on, c.date)); if (gap > (st && ts && !back ? 0 : st || ts ? 3 : 1) || refs(t).some((r) => clearlyDifferent(r, c.ref))) continue;
@@ -157,18 +163,22 @@ export function settleCandidates(list: Candidate[], ctx: Ctx): Candidate[] {
 const HEAD = /^\s*Arc bank app alert received from ([^\n]*?) at ([^\n]*)\n/;
 export function readHead(text: string): { app: string; at?: Date; body: string } | null {
   const m = HEAD.exec(text); if (!m) return null; const t = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d)$/.exec(m[2].trim()); const at = t ? new Date(`${t[1]}T${t[2]}:00`) : undefined;
-  return { app: m[1].trim(), at: at && !isNaN(+at) ? at : undefined, body: text.slice(m[0].length).trim() };
+  const x = /^(.*?)\s*\[([\w.-]*)\]$/.exec(m[1].trim()); const name = x ? x[1].trim() : m[1].trim(), known = appName(x?.[2] ?? '');
+  // The app's code decides when its name is missing or does not say which bank it is.
+  return { app: known && !findBank(name) ? known : name, at: at && !isNaN(+at) ? at : undefined, body: text.slice(m[0].length).trim() };
 }
 export function fromAlert(text: string, source: Source, ctx: Ctx, received?: Date): { ok: true; c: Candidate } | { ok: false; why: string } {
   const head = readHead(text); if (head) { text = head.body; source = 'app'; received = head.at ?? received; }
   const r = parseAlert(text, received); if (!r.ok) return r; const a = r.alert;
   // A notification shows up the moment the money moves, so the day it came is the day of the payment. The app itself says which bank it is.
   if (head) { a.bank = findBank(head.app) ?? a.bank; if (received) a.dateFound = true; }
-  const usual = head && !a.bank && !a.last4 ? ctx.accounts.find((x) => x.id === ctx.upiAccount && !x.deleted && !x.archived) : undefined;
+  const usual = head && head.app && !a.bank && !a.last4 ? ctx.accounts.find((x) => x.id === ctx.upiAccount && !x.deleted && !x.archived) : undefined;
   const found = usual ? { id: usual.id, sure: true } : matchAccount(ctx, a.bank, a.last4, a.isCard ? true : /debit card/i.test(text) ? false : a.kind === 'repayment' ? true : undefined);
   // One bank, both an account and a credit card there, and a notification with no digits. A card notice says card. Money from a person, UPI and "paid to" belong to the bank account. A later SMS or email with the digits corrects it.
   const plain = head && a.bank && !a.last4 && !found.id && !a.isCard && !/\bcard\b|\bspent\b/i.test(text) && ((a.kind === 'income' && /\bfrom\s+(?!you\b|your\b)[A-Za-z]|\b(?:paid|sent) you\b/i.test(text)) || /\bupi\b|\ba\/?c\b|\baccount\b|\b(?:neft|imps)\b/i.test(text) || (a.kind === 'expense' && /\b(?:paid|sent|transferred)\b.*\bto\b/i.test(text))) ? matchAccount(ctx, a.bank, undefined, false) : undefined;
   const acc = plain?.id ? plain : found; const guessed = !!usual || !!plain?.id;
+  // The Sheet writes down when a message came, so a text or email without a date is still dated.
+  const dated = a.dateFound || (!!received && source !== 'paste');
   const now = Date.now(); const cash = ctx.accounts.filter((x) => x.kind === 'cash' && !x.deleted && !x.archived);
   const into = a.kind === 'income' || a.kind === 'refund' || a.kind === 'reversal';
   const g = guessCategory(a.merchant || text, a.kind === 'income' ? 'income' : 'expense', ctx.rules);
@@ -176,11 +186,13 @@ export function fromAlert(text: string, source: Source, ctx: Ctx, received?: Dat
     id: uid(), source, ...(head?.app ? { via: head.app } : {}), ...(guessed ? { assumed: true } : {}), raw: text.slice(0, 1500), kind: a.kind === 'atm' ? (cash.length ? 'transfer' : 'expense') : a.kind === 'repayment' ? 'transfer' : a.kind, amount: a.amount, date: a.date, time: a.time ?? (received ? `${String(received.getHours()).padStart(2, '0')}:${String(received.getMinutes()).padStart(2, '0')}` : undefined),
     desc: a.merchant || (into ? 'Money received' : 'Payment'), category: a.kind === 'atm' ? 'Cash Withdrawal' : g.category, method: a.method, ref: a.ref, bank: a.bank, last4: a.last4, balance: a.balance,
     accountId: a.kind === 'repayment' ? null : acc.id, toAccountId: a.kind === 'atm' && cash.length === 1 ? cash[0].id : a.kind === 'repayment' ? acc.id ?? undefined : undefined,
-    dup: 'none', certain: acc.sure && a.dateFound && !(head && a.twoWays) && (a.kind === 'expense' || a.kind === 'income') && ((a.clear && !/^(?:Payment|Money received)$/.test(a.merchant)) || (!!a.last4 && (!!a.ref || a.balance != null)) || !!head), sure: a.clear && acc.sure && a.dateFound && !(head && a.twoWays) && g.known && (a.kind !== 'atm' || cash.length === 1), createdAt: now, updatedAt: now,
+    dup: 'none', certain: acc.sure && dated && !(head && a.twoWays) && (a.kind === 'expense' || a.kind === 'income') && ((a.clear && !/^(?:Payment|Money received)$/.test(a.merchant)) || !!a.last4 || !!head), sure: a.clear && acc.sure && a.dateFound && !(head && a.twoWays) && g.known && (a.kind !== 'atm' || cash.length === 1), createdAt: now, updatedAt: now,
   };
   // Your own cash put into the bank is not new income.
   if (a.kind === 'income' && cash.length === 1 && acc.id && /\bcash dep(?:osit(?:ed)?)?\b|\bdeposited in cash\b/i.test(text)) { c.kind = 'transfer'; c.accountId = cash[0].id; c.toAccountId = acc.id; c.category = 'Transfer'; c.method = 'Cash'; c.sure = false; c.certain = false; }
-  if (!acc.id) c.why = 'Pick the account this belongs to.'; else if (head && a.twoWays) c.why = 'Check if this money came in or went out.'; else if (!a.dateFound) c.why = 'No date in the message, so today is used.'; else if (a.kind === 'repayment') c.why = 'Pick the bank account that paid the card.';
+  if (!acc.id) c.why = head && !head.app && !a.bank ? 'The iPhone did not say which app this came from. Pick the account.' : 'Pick the account this belongs to.'; else if (head && a.twoWays) c.why = 'Check if this money came in or went out.'; else if (!dated) c.why = 'No date in the message, so today is used.'; else if (a.kind === 'repayment') c.why = 'Pick the bank account that paid the card.';
+  // What happened earlier on the day the starting balance was typed is probably in that balance already.
+  const to = ctx.accounts.find((x) => x.id === acc.id); if (to?.openedAt && received && source !== 'paste' && c.date === to.openingDate && +received < to.openedAt - 60000) { c.sure = false; c.certain = false; c.why = `This came before you typed the starting balance of ${to.name}. Save it only if that balance did not include it.`; }
   return { ok: true, c };
 }
 export function fromRow(row: StatementRow, account: Account, ctx: Ctx, others: Account[]): Candidate {
@@ -232,4 +244,45 @@ export function acceptCandidate(c: Candidate, ctx: Ctx): Txn[] {
   if (!c.accountId) throw new Error('Pick the account first.');
   const who = payer(c); if (who) { const into = c.kind === 'income'; const b = booksOf(ctx.txns).find((x) => x.key === keyOf(who)); return [{ id: c.id, type: 'settle', ...base, desc: into ? `${who} paid me back` : `Paid back ${who}`, category: 'Settlement', note: keyOf(base.desc) === keyOf(who) ? undefined : `Name in the bank message: ${base.desc}`, dir: into ? 'in' : 'out', person: who, accountId: c.accountId, forBills: billsFor(b, into ? c.amount : -c.amount) }]; }
   const bill = c.kind === 'refund' ? find(c.original) : undefined; return [{ id: c.id, type: c.kind, ...base, accountId: c.accountId, ...(bill ? { refundOf: bill.id, split: live(bill) ? refundSplit(bill, c.amount) : undefined } : {}) }];
+}
+
+const fromBank = (c: Candidate) => c.source === 'sms' || c.source === 'email' || c.source === 'app';
+/** What may be saved without asking. The account, amount and direction are certain. If something smaller is not, the entry is saved and marked to check, because a payment stuck in a list looks like one that never came. */
+export function saveable(c: Candidate, txns: Txn[]): Candidate | null {
+  if (!fromBank(c) || c.dup === 'exact' || !(c.sure || c.certain) || (c.friend && !c.friend.sure && c.person === undefined)) return null;
+  // Anybody can send a text, so it must name a bank or an account.
+  if (c.source === 'sms' && !c.bank && !c.last4) return null;
+  let r: Candidate = c.sure ? c : { ...c, guessed: true };
+  // The same way telling the same amount again some minutes later is a second payment: a bank does not report one payment twice.
+  if (c.dup === 'maybe') { const t = txns.find((x) => x.id === c.dupOf); if (!t || c.source === 'email' || !again(c, t)) return null; r = { ...r, dup: 'none', dupOf: undefined, ignore: [...(c.ignore ?? []), 'dup'], guessed: true }; }
+  // Two of your accounts with the same bank reference are one transfer. Without that proof both sides are saved as they were told, so both balances are right, and the entry offers to join them.
+  if (c.pairWith && !sameRef(txns.find((x) => x.id === c.pairWith)?.ref, c.ref)) r = { ...r, pairWith: undefined, ignore: [...(r.ignore ?? []), 'pair'], guessed: true };
+  return r;
+}
+/** Reads a waiting message once more, after an account was added or corrected. What the user changed on it is kept. */
+export function reread(c: Candidate, ctx: Ctx): Candidate | null {
+  if (!fromBank(c) || !c.raw || c.sure || c.certain) return null; const at = new Date(`${c.date}T${c.time ?? '12:00'}:00`);
+  const r = fromAlert(c.source === 'app' ? `Arc bank app alert received from ${c.via ?? ''} at ${c.date} ${c.time ?? '12:00'}\n${c.raw}` : c.raw, c.source, ctx, at);
+  if (!r.ok || !(r.c.sure || r.c.certain) || r.c.kind !== c.kind || (c.accountId && c.accountId !== r.c.accountId)) return null;
+  return { ...r.c, id: c.id, createdAt: c.createdAt, desc: c.desc, category: c.category, date: c.date, time: c.time, also: c.also, ignore: c.ignore, person: c.person };
+}
+export interface Asks { bank: string; last4: string; card: boolean; debit: boolean; n: number; accounts: Account[] }
+/** Digits a bank writes that belong to no account in Arc yet. The user is asked once and Arc never decides that by itself. */
+export function unknownDigits(queue: Candidate[], accounts: Account[]): Asks[] {
+  const m = new Map<string, Asks>();
+  for (const c of queue) {
+    if (!fromBank(c) || c.accountId || !c.last4 || !c.bank || (c.kind === 'transfer' && c.method !== 'ATM')) continue; const k = `${c.bank}|${c.last4}`; const have = m.get(k); if (have) { have.n++; continue; }
+    const debit = c.method === 'Debit card' || (c.method === 'ATM' && /\bcard\b/i.test(c.raw ?? '')) || /debit card|\bblock dc\b/i.test(c.raw ?? ''), card = c.method === 'Credit card';
+    const own = accounts.filter((a) => !a.deleted && !a.archived && a.kind !== 'cash' && (sameBank(a.institution || a.name, c.bank) || sameBank(a.name, c.bank)) && isCard(a) === card); m.set(k, { bank: c.bank, last4: c.last4, card, debit, n: 1, accounts: own });
+  }
+  return [...m.values()];
+}
+/** The other side of a move between two of the user's own accounts, when both sides were saved as separate payments. */
+export function otherHalf(t: Txn, txns: Txn[]): Txn | undefined {
+  if (!live(t) || t.split || !t.accountId || !auto(t) || (t.type !== 'expense' && t.type !== 'income')) return undefined; const want = t.type === 'expense' ? 'income' : 'expense';
+  return txns.filter((x) => live(x) && !x.split && x.type === want && x.amount === t.amount && x.accountId && x.accountId !== t.accountId && auto(x) && Math.abs(daysBetween(x.date, t.date)) <= 2 && !clearlyDifferent(x.ref, t.ref)).sort((a, b) => minutes(a, t) - minutes(b, t))[0];
+}
+export function joinHalves(t: Txn, o: Txn): { id: string; x: Partial<Txn>; what: string }[] {
+  const [out, into] = t.type === 'expense' ? [t, o] : [o, t];
+  return [{ id: out.id, x: { type: 'transfer', toAccountId: into.accountId!, category: 'Transfer', ref: joinRefs(out.ref, into.ref), reviewed: true }, what: 'Joined with the matching entry as a transfer between your accounts.' }, { id: into.id, x: { deleted: true }, what: 'Joined into the matching transfer.' }];
 }
