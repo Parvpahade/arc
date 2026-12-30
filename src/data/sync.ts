@@ -113,10 +113,10 @@ export const checkInbox = async () => { await (busy ?? Promise.resolve()).catch(
 let timer: ReturnType<typeof setTimeout> | undefined;
 export function startAutoSync() {
   const later = (ms: number) => { if (!get().settings.sheetUrl) return; clearTimeout(timer); timer = setTimeout(() => { if (navigator.onLine) void (busy ?? Promise.resolve()).catch(() => {}).then(() => syncNow()).catch(() => {}); }, ms); };
-  whenChanged(() => later(4000)); const wake = () => { if (document.visibilityState === 'visible' && Date.now() - (get().settings.lastSyncTry ?? 0) > (get().settings.smsLast ? 20000 : 5 * 60000)) later(800); };
+  whenChanged(() => later(4000)); const wake = () => { if (document.visibilityState === 'visible' && Date.now() - (get().settings.lastSyncTry ?? 0) > 15000) later(800); };
   // What was left waiting by an older Arc is looked at again. Each start does this, and it does nothing when all is clear.
   void autoOn().then(() => tidy()).catch(() => {});
-  // While Arc stays open, new messages are collected about once a minute.
-  setInterval(() => { const s = get().settings; if (s.sheetUrl && (s.smsLast || s.track?.email) && !busy && navigator.onLine && document.visibilityState === 'visible' && Date.now() - (s.lastSyncTry ?? 0) > 55000) void syncNow(undefined, true).catch(() => {}); }, 15000);
+  // While Arc stays open, new messages are collected about twice a minute.
+  setInterval(() => { const s = get().settings; if (s.sheetUrl && (s.smsLast || s.track?.email) && !busy && navigator.onLine && document.visibilityState === 'visible' && Date.now() - (s.lastSyncTry ?? 0) > 25000) void syncNow(undefined, true).catch(() => {}); }, 5000);
   document.addEventListener('visibilitychange', wake); window.addEventListener('online', () => later(1000)); wake();
 }

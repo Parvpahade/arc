@@ -4,9 +4,8 @@
 # "alerts" builds "Arc Alerts" for iOS 27: the same link and the same Sheet, but it listens to the notifications of the bank apps the user picks.
 #   python3 scripts/shortcut.py alerts /tmp/a.shortcut && shortcuts sign -m anyone -i /tmp/a.shortcut -o "public/ios27/Arc Alerts.shortcut"
 import plistlib,uuid,sys
-# A third word is only for tests: the address to send to, and Reminders as the app.
+# A third word is only for tests: the address to send to.
 TEST=sys.argv[3] if len(sys.argv)>3 else None
-TEST_APP={'SelectedApps':{'BundleIdentifier':'com.apple.reminders','Name':'Reminders','TeamIdentifier':'None'}} if TEST else {}
 ALERTS=sys.argv[1]=='alerts'; NEW=ALERTS or sys.argv[1]=='27'
 U=lambda:str(uuid.uuid4()).upper()
 m=U(); 
@@ -47,9 +46,18 @@ if ALERTS:
  s=U(); url=acts[8]; url['WFWorkflowActionParameters']['WFJSONValues']['Value']['WFDictionaryFieldValueItems'][0]['WFValue']=tok({'OutputUUID':s,'Type':'ActionOutput','OutputName':'If Result'})
  acts[8:10]=[act('gettext',UUID=U(),WFTextActionText=tok(res)),act('conditional',GroupingIdentifier=g,WFControlFlowMode=1),act('gettext',UUID=U(),WFTextActionText=SEEN),act('conditional',GroupingIdentifier=g,WFControlFlowMode=2,UUID=s),url]
 wf={'WFWorkflowClientVersion':'2607.0.2','WFWorkflowMinimumClientVersion':900,'WFWorkflowMinimumClientVersionString':'900','WFWorkflowIcon':{'WFWorkflowIconStartColor':463140863,'WFWorkflowIconGlyphNumber':59511},
- 'WFWorkflowTypes':[],'WFWorkflowInputContentItemClasses':[] if NEW else ['WFStringContentItem','WFRichTextContentItem','WFGenericFileContentItem'],'WFWorkflowOutputContentItemClasses':[],'WFWorkflowHasShortcutInputVariables':not NEW,'WFWorkflowHasOutputFallback':False,
+ 'WFWorkflowTypes':['WFWorkflowTypeShowInSearch'],'WFWorkflowInputContentItemClasses':[] if NEW else ['WFStringContentItem','WFRichTextContentItem','WFGenericFileContentItem'],'WFWorkflowOutputContentItemClasses':[],'WFWorkflowHasShortcutInputVariables':not NEW,'WFWorkflowHasOutputFallback':False,
  'WFQuickActionSurfaces':[],'WFWorkflowActions':acts,
  'WFWorkflowImportQuestions':[{'ActionIndex':12 if ALERTS else 8,'Category':'Parameter','ParameterKey':'WFURL','DefaultValue':'','Text':'Paste the link you copied in Arc.' if ALERTS else 'Paste the SMS link you copied in Arc.'}]}
-if ALERTS: wf['WFWorkflowTriggers']=[{'WFTriggerIdentifier':'WFNotificationTrigger','WFTriggerUUID':U(),'WFTriggerSerializedParameters':TEST_APP}]
-elif NEW: wf['WFWorkflowTriggers']=[{'WFTriggerIdentifier':'WFMessageTrigger','WFTriggerUUID':U(),'WFTriggerSerializedParameters':{'WFMessageConditions':{'Value':{'WFActionParameterFilterPrefix':1,'WFActionParameterFilterTemplates':[{'Operator':1,'Property':'Message','Removable':False,'Values':{'Text':' '}}],'WFContentPredicateBoundedDate':False},'WFSerializationType':'WFContentPredicateTableTemplate'}}}]
+# Nothing in a trigger may be left empty: iOS then says "Configure ... to enable this automation" and it never runs.
+def rule(items): return {'Value':{'WFActionParameterFilterPrefix':1,'WFActionParameterFilterTemplates':items,'WFContentPredicateBoundedDate':False},'WFSerializationType':'WFContentPredicateTableTemplate'}
+if ALERTS:
+ # One line for each bank, because the setup can ask for one app only per line. Both questions come up by themselves while the shortcut is added.
+ lines=[(U(),'Choose your HDFC Bank app.'),(U(),'Now choose your Kotak app. With only one bank, choose Google Pay or another app you pay with.')]
+ wf['WFWorkflowTriggers']=[{'WFTriggerIdentifier':'WFNotificationTrigger','WFTriggerUUID':u,'WFTriggerSerializedParameters':{'Conditions':rule([])}} for u,_ in lines]
+ wf['WFWorkflowImportQuestions']+=[{'Category':'Trigger','ParameterKey':'SelectedApps','Text':q,'TriggerUUID':u} for u,q in lines]
+elif NEW:
+ # iOS takes one word only, and it has to be one that can be seen: a single space matched everything too, but looked like an empty box that still had to be filled in.
+ # The letter a is in every bank message (Bank, a/c, paid, INR ... available). What is not about money is dropped further down, on the phone.
+ wf['WFWorkflowTriggers']=[{'WFTriggerIdentifier':'WFMessageTrigger','WFTriggerUUID':U(),'WFTriggerSerializedParameters':{'WFMessageConditions':rule([{'Operator':1,'Property':'Message','Removable':False,'Values':{'Text':'a'}}])}}]
 plistlib.dump(wf,open(sys.argv[2],'wb'),fmt=plistlib.FMT_BINARY)
